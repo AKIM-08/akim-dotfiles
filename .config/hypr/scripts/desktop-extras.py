@@ -478,6 +478,7 @@ class Extras:
         GLib.timeout_add(700, self.check_battery)
         threading.Thread(target=osd_reader, args=(self.on_osd,), daemon=True).start()
         threading.Thread(target=self.watch_hyprland, daemon=True).start()
+        threading.Thread(target=self.watch_audio, daemon=True).start()
         # screens: put a connected screen where it was chosen (e.g. "only the other one")
         subprocess.Popen(["python3", str(SCRIPTS / "screens.py"), "restore"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -579,6 +580,33 @@ class Extras:
         elif kind == "overview-release" and ov.get_visible() and not ov.sticky \
                 and time.monotonic() - ov.opened < 2.5:
             ov.jump()                       # Alt let go before the overview had the keyboard
+
+    def watch_audio(self):
+        """Headphones (Bluetooth or USB) just connected: send the sound there.
+        PipeWire keeps the output you last chose (often the speakers) even when headphones arrive."""
+        while True:
+            try:
+                p = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     text=True, errors="replace", preexec_fn=die_with_parent)
+            except OSError:
+                return
+            for line in p.stdout:
+                m = re.search(r"Event 'new' on sink #(\d+)", line)
+                if m and self.cfg.get("audio_follow", True):
+                    threading.Thread(target=self.follow_sink, args=(m.group(1),), daemon=True).start()
+            time.sleep(3)
+
+    def follow_sink(self, index):
+        time.sleep(1.0)                                    # let the headphones' profile settle
+        name = next((f[1] for f in (l.split("\t") for l in run(["pactl", "list", "short", "sinks"]).splitlines())
+                     if len(f) > 1 and f[0] == index), "")
+        if not name.startswith(("bluez_output.", "alsa_output.usb-")):
+            return
+        run(["pactl", "set-default-sink", name])
+        for line in run(["pactl", "list", "short", "sink-inputs"]).splitlines():
+            stream = line.split("\t")[0]
+            if stream.isdigit():
+                run(["pactl", "move-sink-input", stream, name])
 
     def watch_hyprland(self):
         """Hyprland events: workspace pictures for the overview, screens plugged in or out."""

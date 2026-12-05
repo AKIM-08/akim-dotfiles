@@ -835,22 +835,35 @@ class NetMenu(Gtk.Window):
         verb = {"connect": "Connecting to", "disconnect": "Disconnecting", "pair": "Pairing with"}[action]
         notify("Bluetooth", f"{verb} {d['name']}…")
 
+        def connected():
+            return re.search(r"^\s*Connected:\s*yes", run(["bluetoothctl", "info", d["mac"]], timeout=4), re.M) is not None
+
         def work():
             if action == "pair":
-                ok = subprocess.run(["bluetoothctl", "--timeout", "25", "pair", d["mac"]], capture_output=True, text=True, timeout=40)
-                if "Failed" in ok.stdout and "AlreadyExists" not in ok.stdout:
+                r = subprocess.run(["bluetoothctl", "--timeout", "25", "pair", d["mac"]], capture_output=True, text=True, timeout=40)
+                if "Failed" in r.stdout and "AlreadyExists" not in r.stdout:
                     return False
-                run(["bluetoothctl", "trust", d["mac"]])
-                action2 = "connect"
-            else:
-                action2 = action
-            r = subprocess.run(["bluetoothctl", "--timeout", "20", action2, d["mac"]], capture_output=True, text=True, timeout=30)
-            return "successful" in r.stdout.lower() or r.returncode == 0
+            if action == "disconnect":
+                run(["bluetoothctl", "disconnect", d["mac"]], timeout=15)
+                return not connected()
+            # bluetoothctl answers "success" even when the link didn't come up, and headphones
+            # often refuse the first try (busy, still waking up): check for real, try up to 3 times
+            run(["bluetoothctl", "trust", d["mac"]])            # lets them reconnect by themselves later
+            for attempt in range(3):
+                run(["bluetoothctl", "--timeout", "15", "connect", d["mac"]], timeout=20)
+                for _ in range(8):                              # the link can take a moment to show
+                    if connected():
+                        return True
+                    time.sleep(0.5)
+                time.sleep(1.5)
+            return False
 
         def done(ok):
             self.busy = False
             notify("Bluetooth", f"{d['name']}: " + ({"connect": "connected", "disconnect": "disconnected",
-                                                     "pair": "paired and connected"}[action] if ok else "did not work"))
+                                                     "pair": "paired and connected"}[action] if ok else
+                                                    "could not connect (are they on, and not connected to your phone?)"
+                                                    if action != "disconnect" else "still connected"))
             if self.view == "bt-radar" and ok:
                 self.switch("bt-cards")
             else:

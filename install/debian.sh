@@ -107,6 +107,7 @@ APT_CORE_PKGS=(
     pipewire
     pipewire-pulse
     wireplumber
+    libspa-0.2-bluetooth
     xdg-desktop-portal
     xdg-desktop-portal-hyprland
     fonts-jetbrains-mono
