@@ -49,6 +49,28 @@ update_kitty() {
     bash "$REPO/install/kitty-latest.sh" --update --quiet || warn "kitty update failed (try: kitty-update)"
 }
 
+# Sound through Bluetooth headphones needs PipeWire's Bluetooth part, which older installers didn't
+# install: without it headphones connect but stay silent. Offer it (asks first; never silently).
+check_bt_audio() {
+    command -v dpkg >/dev/null || return 0
+    dpkg -s libspa-0.2-bluetooth 2>/dev/null | grep -q '^Status: install ok installed' && return 0
+    warn "Bluetooth headphones can't play sound yet (the package libspa-0.2-bluetooth is missing)."
+    if [ -t 0 ]; then
+        printf '  Install it now? It asks for your password. [Y/n] '
+        read -r answer
+        case "$answer" in [nN]*) ;; *)
+            if sudo apt-get install -y libspa-0.2-bluetooth >/dev/null; then
+                systemctl --user restart wireplumber pipewire pipewire-pulse 2>/dev/null
+                say "  ${G}Installed:${N} reconnect your headphones and the sound goes to them."
+            else
+                warn "Install failed (no internet?). Try: sudo apt install libspa-0.2-bluetooth"
+            fi
+            return 0 ;;
+        esac
+    fi
+    say "  To fix it: sudo apt install libspa-0.2-bluetooth"
+}
+
 # Older installers set WaylandEnable=false in GDM, which hides Hyprland from the login screen's
 # session menu. Offer to undo it (needs the password, so it asks first; never silently).
 check_gdm() {
@@ -80,7 +102,7 @@ if [ "${1:-}" != "--apply" ]; then
     behind=$(git rev-list --count "HEAD..$upstream" 2>/dev/null || echo 0)
     if [ "$behind" -eq 0 ]; then
         say "${G}Dotfiles already up to date.${N}"
-        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; }
+        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; check_bt_audio; }
         exit 0
     fi
     say "$behind new change(s):"
@@ -226,4 +248,5 @@ $installer && warn "The installer changed too (new packages or system setup). Wh
     cd $REPO && ./install.sh"
 update_kitty
 check_gdm
+check_bt_audio
 say "${G}Done.${N}"
