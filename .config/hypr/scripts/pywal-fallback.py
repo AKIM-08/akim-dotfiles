@@ -172,7 +172,7 @@ def write_cpmenu_layout(colors: list[str]) -> None:
     }},
     {{
         "label": "suspend",
-        "action": "systemctl suspend",
+        "action": "~/.config/hypr/scripts/lock-then.sh suspend",
         "text": "Suspend",
         "icon_char": "",
         "show_label": true,
@@ -199,7 +199,7 @@ def write_cpmenu_layout(colors: list[str]) -> None:
     }},
     {{
         "label": "hibernate",
-        "action": "systemctl hibernate",
+        "action": "~/.config/hypr/scripts/lock-then.sh hibernate",
         "text": "Hibernate",
         "icon_char": "",
         "show_label": true,

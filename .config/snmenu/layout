@@ -1,7 +1,7 @@
 [
     {
         "label": "suspend",
-        "action": "loginctl lock-session; systemctl suspend",
+        "action": "~/.config/hypr/scripts/lock-then.sh suspend",
         "text": "Suspend",
         "icon_char": "",
         "show_label": true
@@ -22,7 +22,7 @@
     },
     {
         "label": "hibernate",
-        "action": "loginctl lock-session; systemctl hibernate",
+        "action": "~/.config/hypr/scripts/lock-then.sh hibernate",
         "text": "Hibernate",
         "icon_char": "",
         "show_label": true

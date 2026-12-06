@@ -89,10 +89,10 @@ def load_layout():
             except Exception as e:
                 sys.stderr.write(f"Failed to parse {path}: {e}\n")
     return [
-        {"label": "suspend", "action": "loginctl lock-session; systemctl suspend", "text": "Suspend", "icon_char": ""},
+        {"label": "suspend", "action": "~/.config/hypr/scripts/lock-then.sh suspend", "text": "Suspend", "icon_char": ""},
         {"label": "logout", "action": "hyprctl dispatch exit", "text": "Logout", "icon_char": ""},
         {"label": "shutdown", "action": "systemctl poweroff", "text": "Shutdown", "icon_char": ""},
-        {"label": "hibernate", "action": "loginctl lock-session; systemctl hibernate", "text": "Hibernate", "icon_char": ""},
+        {"label": "hibernate", "action": "~/.config/hypr/scripts/lock-then.sh hibernate", "text": "Hibernate", "icon_char": ""},
         {"label": "reboot", "action": "systemctl reboot", "text": "Reboot", "icon_char": ""},
         {"label": "lock", "action": "hyprlock", "text": "Lock", "icon_char": ""},
     ]
@@ -214,6 +214,9 @@ class PowerMenu(Gtk.Window):
             self.queue_draw()
             return
         action = self.items[i].get("action", "")
+        if self.label(i) in ("suspend", "hibernate"):
+            # always lock first and wait for it (older layouts slept straight away)
+            action = f"~/.config/hypr/scripts/lock-then.sh {self.label(i)}"
         if action:
             try:
                 subprocess.Popen(action, shell=True)

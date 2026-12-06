@@ -71,8 +71,8 @@ def generate():
         "general {",
         "    lock_cmd = pidof hyprlock || hyprlock",
         "    before_sleep_cmd = pidof hyprlock || hyprlock    # lock before sleep/hibernate",
-        "    after_sleep_cmd = hyprctl dispatch dpms on",
-        "    inhibit_sleep = 1                               # wait for hyprlock before sleep",
+        "    after_sleep_cmd = hyprctl dispatch dpms on; pidof hyprlock || hyprlock    # locked on wake, always",
+        "    inhibit_sleep = 3                               # sleep only once the screen is really locked",
         "}",
     ]
     for src in ("battery", "ac"):
@@ -107,7 +107,7 @@ def act(src, action):
     elif action == "lock":
         subprocess.run(["bash", str(SCRIPTS / "idle-lock-screen.sh")])
     elif action == "sleep":
-        subprocess.run(["systemctl", "suspend"])
+        subprocess.run(["bash", str(SCRIPTS / "lock-then.sh"), "suspend"])
 
 
 def undo(action):
