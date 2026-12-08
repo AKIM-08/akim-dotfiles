@@ -156,6 +156,8 @@ def read_state() -> dict:
     night = run([str(SCRIPTS / "nightlight.sh"), "status"])
     st["night"] = night if night.isdigit() else ""
     st["caffeine"] = (HOME / ".cache" / "caffeine_active").exists()
+    theme = run(["bash", str(SCRIPTS / "theme-mode.sh"), "status"]).split()
+    st["theme"] = theme if len(theme) == 2 else ["auto", "dark"]
 
     # Battery
     st["battery"] = None
@@ -454,6 +456,7 @@ class QuickPanel(Gtk.Window):
             "dnd": Tile("\U000f009b", "Do Not Disturb", lambda: self.act("swaync-client -d -sw")),
             "night": Tile("\U000f0594", "Night light", lambda: self.act(f"{S}/nightlight.sh toggle")),
             "caffeine": Tile("\U000f0176", "Caffeine", lambda: self.act(f"bash {S}/caffeine-toggle.sh")),
+            "dark": Tile("\U000f050e", "Dark mode", lambda: self.act(f"bash {S}/theme-mode.sh toggle")),
             "shot": Tile("\U000f0100", "Screenshot", lambda: self.close_then(f"sleep 0.35; {S}/screenshot.sh region")),
             "screens": Tile("\U000f0379", "Screens", lambda: self.close_then(f"python3 {S}/overlay_menu.py screens")),
         }
@@ -639,6 +642,8 @@ class QuickPanel(Gtk.Window):
         t["dnd"].set_state(st["dnd"], "On" if st["dnd"] else "Off")
         t["night"].set_state(bool(st["night"]), f"{st['night']}K" if st["night"] else "Off")
         t["caffeine"].set_state(st["caffeine"], "Staying awake" if st["caffeine"] else "Off")
+        choice, now = st["theme"]
+        t["dark"].set_state(now == "dark", ("Auto · " if choice == "auto" else "") + ("On" if now == "dark" else "Off"))
         t["shot"].set_state(False, "Region")
 
         bat = st["battery"]

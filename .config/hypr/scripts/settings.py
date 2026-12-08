@@ -760,7 +760,7 @@ class Settings(Gtk.Window):
              "sub": "Wallpaper, bar, lock screen and menus", "keywords": "theme look style",
              "tabs": [
                  ("Waybar", self.page_waybar, "Theme, position and size of the status bar. The preview shows where it goes; changes apply right away.", "bar position size theme"),
-                 ("Wallpaper", self.page_wallpaper, "Outline draws characters first when switching wallpapers (needs character detection); Classic uses awww wipes and waves.", "wallpaper transition outline"),
+                 ("Wallpaper", self.page_wallpaper, "Light or dark follows the wallpaper in Auto. Outline draws characters first when switching wallpapers (needs character detection); Classic uses awww wipes and waves.", "wallpaper transition outline light dark mode theme night bright"),
                  ("Lock screen", self.page_lock, "The design used by Super + L, idle lock and the power menu.", "lock hyprlock"),
                  ("Menus", self.page_menus, "Radial: ring around the center. Cards: a row of glass cards. Both ask again before Shutdown, Reboot and Logout.", "power menu animations"),
                  ("Terminal", self.page_terminal, "The zsh prompt, in the wallpaper's colors. New terminals use it; in an open one, type prompt-style to switch.", "zsh prompt shell kitty"),
@@ -983,7 +983,18 @@ class Settings(Gtk.Window):
             picker_style = (HYPR / "wallpaper-picker-style").read_text(encoding="utf-8").strip()
         except OSError:
             picker_style = "carousel"
+        try:
+            theme_choice, theme_now = subprocess.run(["bash", str(SCRIPTS / "theme-mode.sh"), "status"],
+                                                     capture_output=True, text=True, timeout=3).stdout.split()
+        except (ValueError, OSError, subprocess.SubprocessError):
+            theme_choice, theme_now = "auto", "dark"
         return [
+            section("Light or dark"),
+            group(
+                row("Theme", f"Auto: bright wallpapers give a light desktop, the others a dark one (now {theme_now}) · Super + Shift + L switches",
+                    segmented([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], theme_choice,
+                              lambda v: spawn(["bash", str(SCRIPTS / "theme-mode.sh"), v]))),
+            ),
             section("Wallpaper"),
             group(
                 row("Pick a wallpaper", "Super + W", button("Open", lambda: spawn([str(SCRIPTS / "rofi-wallpaper.sh")]))),

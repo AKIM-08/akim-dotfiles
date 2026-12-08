@@ -1,3 +1,10 @@
+/* Fallbacks, overridden by the pywal colors imported next */
+* {
+    tint:                   #ffffff10;
+    tint-strong:            #ffffff1a;
+    edge:                   #ffffff24;
+    hint:                   #ffffff59;
+}
 @import "~/.cache/wal/colors-rofi-dark"
 
 configuration {
@@ -38,12 +45,12 @@ mainbox {
 }
 
 inputbar {
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: @tint;
     border-radius: 12px;
     padding: 10px 14px;
     spacing: 10px;
     border: 1px;
-    border-color: rgba(255, 255, 255, 0.08);
+    border-color: @edge;
     children: [ prompt, entry ];
 }
 
@@ -55,7 +62,7 @@ prompt {
 
 entry {
     placeholder: "Type to search apps...";
-    placeholder-color: rgba(255, 255, 255, 0.35);
+    placeholder-color: @hint;
     text-color: @text-color;
     vertical-align: 0.5;
 }
@@ -88,7 +95,7 @@ element normal.urgent {
 }
 
 element normal.active {
-    background-color: rgba(255, 255, 255, 0.06);
+    background-color: @tint;
     text-color: @selected-normal-background;
 }
 

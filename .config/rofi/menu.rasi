@@ -7,6 +7,10 @@
     background-translucent: #16131cd9;
     accent-soft:            #8f8cf02e;
     menu-background:        #2c2a33a6;
+    tint:                   #ffffff10;
+    tint-strong:            #ffffff1a;
+    edge:                   #ffffff24;
+    hint:                   #ffffff59;
 }
 @import "~/.cache/wal/colors-rofi-dark"
 
@@ -29,7 +33,7 @@ window {
     width: 560px;
     border: 1px;
     border-radius: 16px;
-    border-color: #ffffff24;
+    border-color: @edge;
     background-color: @menu-background;
     padding: 0px;
 }
@@ -45,7 +49,7 @@ inputbar {
     padding: 4px 8px 12px 8px;
     spacing: 14px;
     border: 0px 0px 1px 0px;
-    border-color: #ffffff14;
+    border-color: @tint-strong;
     children: [ prompt, entry ];
 }
 prompt {
@@ -55,7 +59,7 @@ prompt {
 }
 entry {
     placeholder: "type to filter";
-    placeholder-color: #ffffff4d;
+    placeholder-color: @hint;
     vertical-align: 0.5;
     cursor: text;
 }
@@ -71,7 +75,7 @@ scrollbar {
     width: 4px;
     handle-width: 4px;
     handle-color: @selected-normal-background;
-    background-color: #ffffff10;
+    background-color: @tint;
     border-radius: 4px;
     margin: 0px 0px 0px 6px;
 }

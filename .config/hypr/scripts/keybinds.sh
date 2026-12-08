@@ -49,6 +49,7 @@ SHORTCUTS=(
     "󱂬  SUPER + ALT + 1 - 10       󰄾  Switch to Workspace 11 to 20"
     "󱂬  SUPER + Mouse Scroll       󰄾  Cycle Through Workspaces"
     "󰒓  SUPER + F12                󰄾  Power Mode Selector (Performance / Balanced / Saver)"
+    "󰔎  SUPER + SHIFT + L          󰄾  Light / Dark Desktop Toggle"
     "󰅶  SUPER + C                  󰄾  Caffeine Mode Toggle (Prevent Sleep / Lock)"
     "󰸉  SUPER + W                  󰄾  Wallpaper Picker (Rofi)"
     "󰸉  SUPER + ALT + Right        󰄾  Next Wallpaper + Auto-Theme Update"

@@ -12,11 +12,11 @@ and in any language.
 
 | | |
 |---|---|
-| **Theme from the wallpaper** | pywal16 palettes, cached per wallpaper so switching is instant. Applied live to Waybar, kitty (and everything open in it), Rofi, SwayNC, GTK 3/4, Qt, hyprlock, Hyprland borders, btop, cava, Papirus folder icons and Discord (pywal-discord). |
+| **Theme from the wallpaper** | pywal16 palettes, cached per wallpaper so switching is instant. Light or dark: *Auto* gives bright wallpapers a light desktop, or keep it always light / always dark (Settings → Wallpaper, `Super + Shift + L`). Applied live to Waybar, kitty (and everything open in it), Rofi, SwayNC, GTK 3/4, Qt, hyprlock, Hyprland borders, btop, cava, Papirus folder icons and Discord (pywal-discord). |
 | **Wallpaper transitions** | *Outline*: characters are drawn first, then the scene fills in around them (optional AI model, see below). *Classic*: awww wipes and waves. |
 | **8 bar styles** | Default, Line, Zen, Experimental, Capsule, Powerline, Dock (hides until you touch the screen edge) and Island (an iOS-style dynamic island at the top). Any edge, three sizes, adjustable gap. |
 | **Settings app** (`Super + H`) | Bar, wallpaper transition, lock screen, menus, terminal prompt, display, night light, Wi-Fi, Bluetooth, sound, power, mouse, language and keyboard, default apps, and every keyboard shortcut (rebindable). |
-| **Quick panel** (`Super + N`) | Live music card, Wi-Fi, Bluetooth, mute, mic, do-not-disturb, night light, caffeine, screenshot, volume and brightness sliders. |
+| **Quick panel** (`Super + N`) | Live music card, Wi-Fi, Bluetooth, mute, mic, do-not-disturb, night light, caffeine, dark mode, screenshot, volume and brightness sliders. |
 | **Launcher** (`Super + Q`) | Apps and files in one window; `Tab` switches between them, `Ctrl + Enter` opens a folder. |
 | **Lock screen** | Four designs (Classic, Clock, Card, Minimal), picked in Settings. |
 | **Power menu** (`Super + Esc`) | Radial or cards, asks again before shutdown, reboot and log out. |
@@ -125,6 +125,7 @@ Puts back the configuration you had before the first install (the oldest backup 
 | `Super + T` / `Super + Tab` | Float the window, centered |
 | `Super + Shift + F` | Fullscreen |
 | `Super + S` / `Super + Shift + S` | Show the scratchpad / send the window to it |
+| `Super + Shift + L` | Light / dark desktop |
 | `Super + C` | Caffeine (stay awake) |
 | `Super + F12` | Power profile |
 | `Super + M` | Log out of Hyprland |

@@ -72,7 +72,33 @@ def extract_colors(image_path: Path) -> list[str]:
         colors.append(hex_rgb(min(255, r + 35), min(255, g + 35), min(255, b + 35)))
     colors.append(hex_rgb(248, 250, 255))
 
+    if os.environ.get("PYWAL_LIGHT"):
+        return lighten(colors[:16], (avg_r, avg_g, avg_b))
     return colors[:16]
+
+
+def lighten(colors: list[str], tint) -> list[str]:
+    """Light theme: near-white background with the wallpaper's tint, dark text, deeper accents."""
+    def rgb(h):
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+    def mix(a, b, t):
+        return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+    def deepen(c):
+        # accents must stay readable on a light background
+        lum = luminance(*c)
+        return mix(c, (0, 0, 0), min(0.6, max(0.0, (lum - 110) / 255))) if lum > 110 else c
+
+    bg = mix((246, 246, 248), tint, 0.10)
+    fg = mix((28, 28, 36), tint, 0.10)
+    out = [hex_rgb(*bg)]
+    out += [hex_rgb(*deepen(rgb(c))) for c in colors[1:7]]
+    out.append(hex_rgb(*fg))
+    out.append(hex_rgb(*mix(bg, fg, 0.25)))
+    out += [hex_rgb(*deepen(mix(rgb(c), (0, 0, 0), 0.12))) for c in colors[9:15]]
+    out.append(hex_rgb(*mix(fg, (0, 0, 0), 0.4)))
+    return out
 
 
 def write_hyprland_conf(colors: list[str], wallpaper: Path) -> None:

@@ -5,6 +5,10 @@
 * {
     background-translucent: #16131cd9;
     accent-translucent:     #8f8cf099;
+    tint:                   #ffffff10;
+    tint-strong:            #ffffff1a;
+    edge:                   #ffffff24;
+    hint:                   #ffffff59;
 }
 @import "~/.cache/wal/colors-rofi-dark"
 
@@ -97,7 +101,7 @@ inputbar {
     padding: 11px 16px;
     spacing: 12px;
     border-radius: 16px;
-    background-color: #ffffff10;
+    background-color: @tint;
     children: [ textbox-search, entry ];
 }
 textbox-search {
@@ -108,7 +112,7 @@ textbox-search {
 }
 entry {
     placeholder: "Search...";
-    placeholder-color: #ffffff59;
+    placeholder-color: @hint;
     vertical-align: 0.5;
     cursor: text;
 }

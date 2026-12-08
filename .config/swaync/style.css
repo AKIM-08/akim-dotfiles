@@ -659,7 +659,7 @@ scale trough slider,
 .widget-buttons-grid > flowbox > flowboxchild > button:hover label,
 .widget-buttons button:hover label,
 .widget-buttons > flowbox > flowboxchild > button:hover label {
-    color: #ffffff;
+    color: @foreground;
 }
 
 .widget-buttons-grid button.active,

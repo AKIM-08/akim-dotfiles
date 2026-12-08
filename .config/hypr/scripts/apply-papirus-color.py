@@ -2,7 +2,7 @@
 """apply-papirus-color.py - folder icons in the wallpaper's color, without touching system files.
 
 Builds a small private icon theme, ~/.local/share/icons/Papirus-Akim, that inherits Papirus-Dark
-and only holds the folder icons: links to the Papirus folder icons of the color closest to the
+(Papirus with a light theme, see ~/.cache/wal/mode) and only holds the folder icons: links to the Papirus folder icons of the color closest to the
 wallpaper accent (blue, teal, orange...). Recoloring just rewrites those links, so the system
 icon folders stay read-only (no papirus-folders, no sudo, no chmod).
 
@@ -45,6 +45,15 @@ def closest_color():
     return min(PAPIRUS_COLORS, key=lambda n: math.dist(rgb, PAPIRUS_COLORS[n]))
 
 
+def base_theme():
+    """Papirus-Dark for a dark theme, Papirus (dark symbols) for a light one."""
+    try:
+        light = (HOME / ".cache" / "wal" / "mode").read_text(encoding="utf-8").strip() == "light"
+    except OSError:
+        light = False
+    return "Papirus" if light else "Papirus-Dark"
+
+
 def find_theme(name):
     for base in BASES:
         p = base / name
@@ -64,7 +73,9 @@ def read_index(path):
 
 
 def build(color):
-    themes = [t for t in (find_theme("Papirus-Dark"), find_theme("Papirus")) if t]
+    base = base_theme()
+    other = "Papirus" if base == "Papirus-Dark" else "Papirus-Dark"
+    themes = [t for t in (find_theme(base), find_theme(other)) if t]
     if not themes:
         return False
     pattern = re.compile(rf"^((?:folder|user)-){re.escape(color)}((?:-.*)?\.svg)$")
@@ -93,14 +104,15 @@ def build(color):
     if not dirs:
         shutil.rmtree(tmp, ignore_errors=True)
         return False
-    lines = ["[Icon Theme]", f"Name={NAME}", "Comment=Papirus-Dark with folders in the wallpaper's color",
-             "Inherits=Papirus-Dark,Papirus,breeze-dark,hicolor", "Directories=" + ",".join(dirs), ""]
+    breeze = "breeze-dark" if base == "Papirus-Dark" else "breeze"
+    lines = ["[Icon Theme]", f"Name={NAME}", f"Comment={base} with folders in the wallpaper's color",
+             f"Inherits={base},Papirus,{breeze},hicolor", "Directories=" + ",".join(dirs), ""]
     for rel, section in dirs.items():
         lines.append(f"[{rel}]")
         lines += [f"{k}={v}" for k, v in section.items()]
         lines.append("")
     (tmp / "index.theme").write_text("\n".join(lines), encoding="utf-8")
-    (tmp / ".color").write_text(color + "\n", encoding="utf-8")
+    (tmp / ".color").write_text(f"{color} {base}\n", encoding="utf-8")
     if shutil.which("gtk-update-icon-cache"):
         subprocess.run(["gtk-update-icon-cache", "-q", "-f", "-t", str(tmp)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
@@ -133,7 +145,7 @@ def use_theme(refresh=True):
             pass
     if refresh and shutil.which("gsettings"):
         # Switching away and back makes running GTK apps (Nautilus...) reload the folder icons now
-        for name in ("Papirus-Dark", NAME):
+        for name in (base_theme(), NAME):
             subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", name],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
 
@@ -141,7 +153,7 @@ def use_theme(refresh=True):
 def main():
     color = closest_color()
     try:
-        same = STAMP.read_text(encoding="utf-8").strip() == color
+        same = STAMP.read_text(encoding="utf-8").strip() == f"{color} {base_theme()}"
     except OSError:
         same = False
     if same and "--force" not in sys.argv:
