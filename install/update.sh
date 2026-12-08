@@ -51,16 +51,26 @@ update_kitty() {
 
 # Packages added to the installer after some people installed: offered here so they don't have to
 # run the whole installer again (asks before using sudo; never silently).
+# Video decoding on the graphics chip (VA-API) for this computer's GPU: video wallpapers, browsers
+va_driver() {
+    local v
+    for v in /sys/class/drm/card*/device/vendor; do
+        case "$(cat "$v" 2>/dev/null)" in
+            0x8086) echo "intel-media-va-driver|Intel graphics decode videos (video wallpapers, browsers) with it, not the CPU"; return ;;
+            0x1002) echo "mesa-va-drivers|AMD graphics decode videos (video wallpapers, browsers) with it, not the CPU"; return ;;
+        esac
+    done
+}
+
 check_packages() {
     command -v dpkg >/dev/null || return 0
     local pkg why missing=() reasons=()
     while IFS='|' read -r pkg why; do
         dpkg -s "$pkg" 2>/dev/null | grep -q '^Status: install ok installed' && continue
         missing+=("$pkg"); reasons+=("$why")
-    done <<'EOF'
-libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it
-xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode
-EOF
+    done < <(printf '%s\n' \
+        "libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it" \
+        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"; va_driver)
     [ ${#missing[@]} -gt 0 ] || return 0
     warn "Missing package(s):"
     for i in "${!missing[@]}"; do say "  ${missing[$i]}: ${reasons[$i]}"; done

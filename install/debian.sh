@@ -296,6 +296,14 @@ if ! command -v awww &>/dev/null || ! command -v awww-daemon &>/dev/null; then
     } || warn "Failed to build awww from source"
 fi
 
+# Video decoding on the graphics chip (VA-API): video wallpapers and browsers barely use the CPU
+for v in /sys/class/drm/card*/device/vendor; do
+    case "$(cat "$v" 2>/dev/null)" in
+        0x8086) sudo apt-get install -y intel-media-va-driver 2>/dev/null || true; break ;;
+        0x1002) sudo apt-get install -y mesa-va-drivers 2>/dev/null || true; break ;;
+    esac
+done
+
 # mpvpaper: video wallpapers (not packaged in Debian; GIFs work without it)
 if ! command -v mpvpaper &>/dev/null; then
     echo "    Building mpvpaper (video wallpapers)..."

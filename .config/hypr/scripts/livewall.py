@@ -9,7 +9,10 @@
     livewall.py daemon           (internal) the player; follows the charger
 
 GIFs are played by awww, which animates them itself; videos by mpvpaper. They keep playing
-behind full-screen windows. On battery: pause, show the still frame, or keep playing
+behind full-screen windows. A video bigger than the screen, above 30 fps or not in H.264 is
+first copied once (in the background, cached) at the screen's size, 30 fps, H.264: the graphics
+chip decodes that almost for free (with its VA-API driver), where a 4K/60 file keeps a CPU core
+busy. ~/.cache/live-wallpaper/player.log says what the player did. On battery: pause, show the still frame, or keep playing
 (~/.config/hypr/live-wallpaper.json, Settings -> Wallpaper).
 
 current.jpg always points at a still picture (the frame made here), so the theme, the lock
@@ -39,6 +42,8 @@ VIDEO = {".mp4", ".webm", ".mkv", ".mov", ".m4v"}
 GIF = {".gif"}
 ANIMATED = VIDEO | GIF
 DEFAULTS = {"battery": "pause", "sound": False}
+LOG = STILLS / "player.log"
+LIGHT = STILLS / "videos"                       # light copies of heavy videos
 DEVNULL = subprocess.DEVNULL
 
 
@@ -111,6 +116,87 @@ def on_battery() -> bool:
     except OSError:
         pass
     return False
+
+
+def log(msg):
+    try:
+        STILLS.mkdir(parents=True, exist_ok=True)
+        if LOG.exists() and LOG.stat().st_size > 300_000:
+            LOG.replace(LOG.with_suffix(".old.log"))
+        with LOG.open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%F %T ") + msg + "\n")
+    except OSError:
+        pass
+
+
+def screen_height() -> int:
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True,
+                                         timeout=3).stdout)
+        return max(int(m["height"]) for m in mons) or 1080
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return 1080
+
+
+def probe(path):
+    """(codec, width, height, fps) of the first video stream, or None."""
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                              "stream=codec_name,width,height,avg_frame_rate", "-of", "json", str(path)],
+                             capture_output=True, text=True, timeout=20).stdout
+        st = json.loads(out)["streams"][0]
+        num, _, den = st.get("avg_frame_rate", "0/1").partition("/")
+        fps = float(num) / float(den or 1) if float(den or 1) else 0.0
+        return st.get("codec_name", ""), int(st.get("width", 0)), int(st.get("height", 0)), fps
+    except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError, subprocess.SubprocessError):
+        return None
+
+
+def light_copy(path, keep_going):
+    """The video to play: the file itself when it's already light, else a cached copy at the
+    screen's height, <= 30 fps, H.264. Made once with ffmpeg at the lowest priority; keep_going()
+    is polled so a newly picked wallpaper cancels it. None when cancelled."""
+    p = Path(path)
+    info = probe(p)
+    if not info:
+        log(f"ffprobe couldn't read {p.name}: playing it as it is")
+        return str(p)
+    codec, w, h, fps = info
+    target = screen_height()
+    if codec == "h264" and h <= target and fps <= 31:
+        return str(p)
+    tag = f"{p.resolve()}:{p.stat().st_mtime}:{target}"
+    out = LIGHT / f"{p.stem[:40]}-{hashlib.md5(tag.encode()).hexdigest()[:10]}.mp4"
+    if out.exists():
+        return str(out)
+    LIGHT.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".part.mp4")
+    filters = []
+    if h > target:
+        filters.append(f"scale=-2:{target}")
+    if fps > 31:
+        filters.append("fps=30")
+    cmd = ["nice", "-n", "19", "ffmpeg", "-v", "error", "-y", "-i", str(p), "-map", "0:v:0", "-map", "0:a:0?",
+           *(["-vf", ",".join(filters)] if filters else []), "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(tmp)]
+    log(f"making a light copy of {p.name} ({codec} {w}x{h} {fps:.0f} fps -> h264 {target}p <=30 fps)")
+    notify(f"Preparing {p.name} for smooth playback (once; a still picture shows meanwhile).")
+    proc = subprocess.Popen(cmd, stdin=DEVNULL, stdout=DEVNULL, stderr=subprocess.PIPE)
+    while proc.poll() is None:
+        if not keep_going():
+            proc.kill()
+            tmp.unlink(missing_ok=True)
+            log("light copy cancelled (another wallpaper was picked)")
+            return None
+        time.sleep(1)
+    if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size:
+        tmp.replace(out)
+        log(f"light copy ready: {out.name} ({out.stat().st_size // 1_000_000} MB)")
+        return str(out)
+    err = (proc.stderr.read() or b"").decode(errors="replace").strip().splitlines()
+    log(f"light copy failed ({err[-1] if err else 'ffmpeg error'}): playing the original")
+    tmp.unlink(missing_ok=True)
+    return str(p)
 
 
 def notify(text):
@@ -225,12 +311,23 @@ def daemon():
                "Showing a still picture meanwhile.")
         return 0
 
+    def still_chosen():
+        try:
+            return STATE.read_text(encoding="utf-8").strip() == path
+        except OSError:
+            return False
+
+    source = path
+    if video:
+        source = light_copy(path, still_chosen)
+        if source is None:
+            return 0
+    log(f"start: {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
+
     restarts = 0
     while True:
-        try:
-            if STATE.read_text(encoding="utf-8").strip() != path:
-                break                                  # another wallpaper was chosen
-        except OSError:
+        if not still_chosen():
+            log("stop: another wallpaper was chosen")
             break
         cfg = config()
         want = cfg["battery"] if on_battery() else "play"
@@ -244,25 +341,37 @@ def daemon():
                     kill_player()                      # awww's still frame shows underneath
             elif not alive:
                 if player is not None:                 # it died on its own
+                    log(f"mpvpaper exited by itself (code {player.returncode}); restarting")
                     restarts += 1
                     if restarts > 5:
                         notify("The video wallpaper keeps stopping; showing a still picture.")
                         break
                 SOCK.unlink(missing_ok=True)
-                opts = ["loop-file=inf", "hwdec=auto", "panscan=1.0", "really-quiet",
+                opts = ["loop-file=inf", "hwdec=auto-safe", "panscan=1.0", "msg-level=all=warn",
                         f"input-ipc-server={SOCK}"]
                 if not cfg["sound"]:
                     opts.append("no-audio")
                 if want == "pause":
                     opts.append("pause")
-                player = subprocess.Popen(["mpvpaper", "-o", " ".join(opts), "ALL", path],
-                                          stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
+                logf = LOG.open("a", encoding="utf-8")     # mpv's warnings (e.g. no hardware decoding)
+                player = subprocess.Popen(["mpvpaper", "-o", " ".join(opts), "ALL", source],
+                                          stdin=DEVNULL, stdout=logf, stderr=logf)
+                logf.close()
+                log(f"mpvpaper started ({want})")
                 sound = cfg["sound"]
             elif want != shown:
-                ipc("set_property", "pause", want == "pause")
+                # the socket may not be up yet right after a start: retried on the next round
+                if not ipc("set_property", "pause", want == "pause"):
+                    log("mpvpaper didn't answer yet; trying again")
+                    time.sleep(3)
+                    continue
+                log("paused (on battery)" if want == "pause" else "playing")
         elif want != shown:
             # GIF: awww plays it; paused or still means showing the still frame
             awww(path if want == "play" else (still or path))
+            log(f"gif: {want}")
+        if want != shown and want == "still" and video:
+            log("still picture (on battery)")
         shown = want
         time.sleep(3)
     kill_player()
