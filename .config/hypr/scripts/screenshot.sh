@@ -447,23 +447,29 @@ print(f'{mon_target} {mic_target} {sink_name}')
     if [ "$RECORDER" = "wf-recorder" ]; then
         local GEOM_ARGS=() VIDEO_ARGS=()
         [ -n "$geom" ] && GEOM_ARGS=(-g "$geom")
-        # Encoding on the graphics chip (VA-API) keeps the CPU and the fan quiet. It needs the frames
-        # turned into nv12 there (scale_vaapi), and a driver that can encode: on older Intel chips
-        # (up to Kaby Lake) the free iHD driver often can't, the i965 one can. Each way is tried
-        # once; the one that records is remembered.
+        # Encoding on the graphics chip (VA-API) keeps the CPU and the fan quiet. Best: the chip also
+        # turns the picture into nv12 (scale_vaapi). Some drivers can't (the free iHD driver on older
+        # Intel chips has no video processing and encodes only in low-power mode): then the CPU does
+        # the cheap colour conversion (-x nv12) and the chip still does the encoding. Each way is
+        # tried once; the one that records is remembered.
         local VA_OK="$HOME/.cache/akim-dotfiles/recorder-vaapi" try drv dma ok=""
         local VA_BASE=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
         local tries=()
         if [ -e /dev/dri/renderD128 ]; then
             [ -s "$VA_OK" ] && tries+=("$(cat "$VA_OK")")
-            tries+=("default|dmabuf" "default|no-dmabuf")
             ls /usr/lib/*/dri/i965_drv_video.so /usr/lib/dri/i965_drv_video.so >/dev/null 2>&1 &&
                 tries+=("i965|dmabuf" "i965|no-dmabuf")
+            tries+=("default|dmabuf" "default|nv12-lowpower" "default|nv12")
         fi
         for try in "${tries[@]}"; do
             drv=${try%|*}; dma=${try#*|}
-            VIDEO_ARGS=("${VA_BASE[@]}")
-            [ "$dma" = "no-dmabuf" ] && VIDEO_ARGS+=(--no-dmabuf)
+            case "$dma" in
+                dmabuf)         VIDEO_ARGS=("${VA_BASE[@]}") ;;
+                no-dmabuf)      VIDEO_ARGS=("${VA_BASE[@]}" --no-dmabuf) ;;
+                nv12-lowpower)  VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -x nv12 -p low_power=1) ;;
+                nv12)           VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -x nv12) ;;
+                *)              continue ;;
+            esac
             echo "[$(date)] trying VA-API: driver $drv, $dma" >> /tmp/screenrec.log
             if [ "$drv" = "default" ]; then
                 wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
