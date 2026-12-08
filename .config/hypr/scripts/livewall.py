@@ -226,7 +226,8 @@ def stop_daemon():
             if daemon_pid() is None:
                 break
             time.sleep(0.1)
-    subprocess.run(["pkill", "-f", str(SOCK)], stdout=DEVNULL, stderr=DEVNULL)   # a stray mpvpaper
+    signal_all(signal.SIGCONT)                          # a stray mpvpaper (frozen ones too)
+    signal_all(signal.SIGTERM)
 
 
 def play(path):
@@ -271,6 +272,28 @@ def ipc(*command):
         return False
 
 
+def player_pids():
+    """Every mpvpaper of ours (found by the socket in its command line, so a copy it forked or
+    re-ran is found too)."""
+    out = subprocess.run(["pgrep", "-f", f"input-ipc-server={SOCK}"], capture_output=True, text=True).stdout
+    return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
+
+
+def proc_state(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return "?"
+
+
+def signal_all(sig):
+    for pid in player_pids():
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
 def awww(path):
     subprocess.run(["awww", "img", str(path), "--transition-type", "none", "--resize", "crop"],
                    stdout=DEVNULL, stderr=DEVNULL, timeout=20)
@@ -296,33 +319,38 @@ def daemon():
         """Pause for real: a paused mpvpaper still redraws every frame (a whole CPU thread), a
         stopped process keeps showing the last frame and costs nothing."""
         nonlocal frozen
-        if not player or player.poll() is not None or frozen == on:
+        pids = player_pids()
+        if not pids or frozen == on:
             return
-        try:
-            if on:
-                ipc("set_property", "pause", True)         # sound and the video clock stop too
-                player.send_signal(signal.SIGSTOP)
-            else:
-                player.send_signal(signal.SIGCONT)
-                time.sleep(0.2)
-                ipc("set_property", "pause", False)
-        except OSError:
-            return
-        frozen = on
-        log("paused (on battery)" if on else "playing")
+        if on:
+            ipc("set_property", "pause", True)             # sound and the video clock stop too
+            signal_all(signal.SIGSTOP)
+            time.sleep(0.3)
+            states = {pid: proc_state(pid) for pid in pids}
+            frozen = all(st == "T" for st in states.values())
+            log(f"paused (on battery): {states}" if frozen else f"pause didn't take: {states}")
+        else:
+            signal_all(signal.SIGCONT)
+            time.sleep(0.2)
+            ipc("set_property", "pause", False)
+            frozen = False
+            log("playing")
 
     def kill_player():
         nonlocal player, frozen
-        if player and player.poll() is None:
-            if frozen:
-                player.send_signal(signal.SIGCONT)        # a stopped process can't handle SIGTERM
-                frozen = False
-            player.terminate()
+        signal_all(signal.SIGCONT)                         # a stopped process can't handle SIGTERM
+        signal_all(signal.SIGTERM)
+        for _ in range(30):
+            if not player_pids():
+                break
+            time.sleep(0.1)
+        signal_all(signal.SIGKILL)
+        if player:
             try:
-                player.wait(3)
+                player.wait(1)
             except subprocess.TimeoutExpired:
-                player.kill()
-        player = None
+                pass
+        player, frozen = None, False
 
     def quit_(*_):
         kill_player()
@@ -357,7 +385,7 @@ def daemon():
         cfg = config()
         want = cfg["battery"] if on_battery() else "play"
         if video:
-            alive = player is not None and player.poll() is None
+            alive = bool(player_pids())
             if alive and sound is not None and cfg["sound"] != sound:
                 kill_player()                          # sound switched in Settings: restart
                 alive = False
@@ -366,7 +394,7 @@ def daemon():
                     kill_player()                      # awww's still frame shows underneath
             elif not alive:
                 if player is not None:                 # it died on its own
-                    log(f"mpvpaper exited by itself (code {player.returncode}); restarting")
+                    log(f"mpvpaper exited by itself (code {player.poll()}); restarting")
                     restarts += 1
                     if restarts > 5:
                         notify("The video wallpaper keeps stopping; showing a still picture.")
