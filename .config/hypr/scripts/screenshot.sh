@@ -450,7 +450,7 @@ print(f'{mon_target} {mic_target} {sink_name}')
         # Encoding on the graphics chip (VA-API) keeps the CPU and the fan quiet. Best: the chip also
         # turns the picture into nv12 (scale_vaapi). Some drivers can't (the free iHD driver on older
         # Intel chips has no video processing and encodes only in low-power mode): then the CPU does
-        # the cheap colour conversion (-x nv12) and the chip still does the encoding. Each way is
+        # the cheap colour conversion (format=nv12, then hwupload) and the chip still does the encoding. Each way is
         # tried once; the one that records is remembered.
         local VA_OK="$HOME/.cache/akim-dotfiles/recorder-vaapi" try drv dma ok=""
         local VA_BASE=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
@@ -466,8 +466,8 @@ print(f'{mon_target} {mic_target} {sink_name}')
             case "$dma" in
                 dmabuf)         VIDEO_ARGS=("${VA_BASE[@]}") ;;
                 no-dmabuf)      VIDEO_ARGS=("${VA_BASE[@]}" --no-dmabuf) ;;
-                nv12-lowpower)  VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -x nv12 -p low_power=1) ;;
-                nv12)           VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -x nv12) ;;
+                nv12-lowpower)  VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -F "format=nv12,hwupload" -p low_power=1) ;;
+                nv12)           VIDEO_ARGS=("${VA_BASE[@]:0:4}" --no-dmabuf -F "format=nv12,hwupload") ;;
                 *)              continue ;;
             esac
             echo "[$(date)] trying VA-API: driver $drv, $dma" >> /tmp/screenrec.log
