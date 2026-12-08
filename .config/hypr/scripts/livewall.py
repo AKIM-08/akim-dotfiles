@@ -106,13 +106,22 @@ def config() -> dict:
 
 
 def on_battery() -> bool:
+    """A discharging battery decides (what btop shows); some laptops' charger entry doesn't say
+    "offline" reliably. Without a battery status, the charger's online flag."""
     base = Path("/sys/class/power_supply")
+    statuses = []
+    for ps in base.glob("*"):
+        try:
+            if (ps / "type").read_text().strip() == "Battery":
+                statuses.append((ps / "status").read_text().strip())
+        except OSError:
+            continue
+    if statuses:
+        return "Discharging" in statuses
     try:
         for ps in base.iterdir():
             if (ps / "type").read_text().strip() == "Mains":
                 return (ps / "online").read_text().strip() != "1"
-        for ps in base.glob("BAT*"):
-            return (ps / "status").read_text().strip() == "Discharging"
     except OSError:
         pass
     return False
@@ -294,6 +303,42 @@ def signal_all(sig):
             pass
 
 
+def ipc_get(prop):
+    """A property of the running mpv (e.g. hwdec-current), or None."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            s.connect(str(SOCK))
+            s.sendall((json.dumps({"command": ["get_property", prop], "request_id": 7}) + "\n").encode())
+            buf = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    return None
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    msg = json.loads(line or b"{}")
+                    if msg.get("request_id") == 7:
+                        return msg.get("data")
+    except (OSError, ValueError):
+        return None
+
+
+CLK = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+
+
+def cpu_ticks(pids):
+    total = 0
+    for pid in pids:
+        try:
+            f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            total += int(f[11]) + int(f[12])            # utime + stime
+        except (OSError, IndexError, ValueError):
+            pass
+    return total
+
+
 def awww(path):
     subprocess.run(["awww", "img", str(path), "--transition-type", "none", "--resize", "crop"],
                    stdout=DEVNULL, stderr=DEVNULL, timeout=20)
@@ -378,12 +423,21 @@ def daemon():
     log(f"start: {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
 
     restarts = 0
+    last_want = None
+    busy = 0                           # rounds in a row where the player used too much CPU
+    watch = (0, 0.0)                   # (cpu ticks, time) at the last check
+    heavy_restarts = []                # times of watchdog restarts (capped)
+    last_report = 0.0
     while True:
         if not still_chosen():
             log("stop: another wallpaper was chosen")
             break
         cfg = config()
-        want = cfg["battery"] if on_battery() else "play"
+        battery = on_battery()
+        want = cfg["battery"] if battery else "play"
+        if want != last_want:
+            log(f"{'on battery' if battery else 'charging'} -> {want}")
+            last_want = want
         if video:
             alive = bool(player_pids())
             if alive and sound is not None and cfg["sound"] != sound:
@@ -411,6 +465,7 @@ def daemon():
                                           stdin=DEVNULL, stdout=logf, stderr=logf)
                 logf.close()
                 frozen, started = False, time.monotonic()
+                busy, watch = 0, (0, 0.0)
                 log(f"mpvpaper started ({want})")
                 sound = cfg["sound"]
             elif want == "pause":
@@ -420,6 +475,29 @@ def daemon():
                 freeze(False)
             elif shown == "pause":                         # started paused, never frozen yet
                 ipc("set_property", "pause", False)
+            else:
+                # watchdog: a playing 1080p video with hardware decoding costs ~1-3% of a thread;
+                # mpv sometimes slips into a mode that keeps a whole thread busy
+                now, ticks = time.monotonic(), cpu_ticks(player_pids())
+                if watch[1] and now > watch[1]:
+                    load = (ticks - watch[0]) / CLK / (now - watch[1])    # 1.0 = one full thread
+                    busy = busy + 1 if load > 0.2 else 0
+                    if now - last_report > 600 or busy == 1:
+                        log(f"playing: {load:.0%} of a CPU thread, decoding: {ipc_get('hwdec-current') or 'software'}, "
+                            f"dropped frames: {ipc_get('frame-drop-count')}")
+                        last_report = now
+                    if busy >= 10:                                       # ~30 s
+                        heavy_restarts = [t for t in heavy_restarts if now - t < 1800] + [now]
+                        if len(heavy_restarts) <= 3:
+                            log(f"player stuck at {load:.0%} of a thread for 30 s: restarting it")
+                            kill_player()
+                            player = None
+                            busy, watch = 0, (0, 0.0)
+                            time.sleep(1)
+                            continue
+                        if len(heavy_restarts) == 4:
+                            log("still heavy after 3 restarts in 30 min: leaving it as it is")
+                watch = (ticks, now)
         elif want != shown:
             # GIF: awww plays it; paused or still means showing the still frame
             awww(path if want == "play" else (still or path))
