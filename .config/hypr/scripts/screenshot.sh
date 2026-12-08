@@ -457,7 +457,8 @@ print(f'{mon_target} {mic_target} {sink_name}')
         local tries=()
         if [ -e /dev/dri/renderD128 ]; then
             [ -s "$VA_OK" ] && tries+=("$(cat "$VA_OK")")
-            ls /usr/lib/*/dri/i965_drv_video.so /usr/lib/dri/i965_drv_video.so >/dev/null 2>&1 &&
+            # (ls fails if any of the paths is missing, so look for any output instead)
+            [ -n "$(ls /usr/lib/*/dri/i965_drv_video.so /usr/lib/dri/i965_drv_video.so 2>/dev/null)" ] &&
                 tries+=("i965|dmabuf" "i965|no-dmabuf")
             tries+=("default|dmabuf" "default|nv12-lowpower" "default|nv12")
         fi
