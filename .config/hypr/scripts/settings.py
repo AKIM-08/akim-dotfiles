@@ -1008,10 +1008,38 @@ class Settings(Gtk.Window):
                     segmented([("outline", "Outline / colonies"), ("classic", "Classic")], mode, set_mode)),
                 row("Character detection", "Lets the outline follow characters · about 400 MB", status),
             ),
+            section("Animated wallpapers"),
+            group(*self.live_wallpaper_rows()),
             section("Desktop"),
             group(*self.desktop_extras_rows()),
             section("Boot screens"),
             self.boot_screens_group(),
+        ]
+
+    def live_wallpaper_rows(self):
+        """GIF / video wallpapers (scripts/livewall.py); they keep playing behind full-screen windows."""
+        conf_file = HYPR / "live-wallpaper.json"
+        try:
+            conf = {"battery": "pause", "sound": False, **json.loads(conf_file.read_text(encoding="utf-8"))}
+        except (OSError, ValueError):
+            conf = {"battery": "pause", "sound": False}
+
+        def save(key, value):
+            conf[key] = value
+            conf_file.write_text(json.dumps(conf, indent=2) + "\n", encoding="utf-8")   # the player reads it live
+
+        setup = str(SCRIPTS / "mpvpaper-setup.sh")
+        if shutil.which("mpvpaper"):
+            player = label("\U000f012c  Installed", "ok")
+        else:
+            player = button("Install", lambda: spawn(["kitty", "--class", "mpvpaper-setup", "--hold", "-e", "bash", setup]))
+        return [
+            row("How to add one", "Put a GIF or a video (MP4, WebM) in your wallpapers folder, then pick it with Super + W"),
+            row("On battery", "Pause keeps the current frame · Still picture shows the frame the colors come from",
+                segmented([("pause", "Pause"), ("still", "Still picture"), ("play", "Keep playing")], conf["battery"],
+                          lambda v: save("battery", v))),
+            row("Video sound", "Off: wallpapers stay silent", switch(bool(conf["sound"]), lambda on: save("sound", on))),
+            row("Video player", "mpvpaper plays videos (built from source, about a minute); GIFs work without it", player),
         ]
 
     def boot_screens_group(self):

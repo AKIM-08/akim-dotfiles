@@ -296,6 +296,12 @@ if ! command -v awww &>/dev/null || ! command -v awww-daemon &>/dev/null; then
     } || warn "Failed to build awww from source"
 fi
 
+# mpvpaper: video wallpapers (not packaged in Debian; GIFs work without it)
+if ! command -v mpvpaper &>/dev/null; then
+    echo "    Building mpvpaper (video wallpapers)..."
+    bash "$REPO_ROOT/.config/hypr/scripts/mpvpaper-setup.sh" || warn "Failed to build mpvpaper (video wallpapers stay still; Settings -> Wallpaper can retry)"
+fi
+
 if ! command -v snmenu &>/dev/null && [ ! -x "$HOME/.local/bin/snmenu" ]; then
     echo "    Setting up snmenu (radial power menu)..."
     sudo apt-get install -y python3-gi gir1.2-gtk-3.0 python3-cairo python3-gi-cairo gir1.2-gtklayershell-0.1 dbus-bin 2>/dev/null || true

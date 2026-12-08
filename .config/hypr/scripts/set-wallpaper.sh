@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# set-wallpaper.sh <image> [awww transition] - switch the wallpaper, then retheme
+# set-wallpaper.sh <image|gif|video> [awww transition] - switch the wallpaper, then retheme
+#
+# GIFs and videos: the transition and the theme use a still frame (livewall.py still), which
+# current.jpg points at; the animation starts once the transition is over (livewall.py play).
 #
 # Uses the wallfx transition (character outline first / pixel colonies) unless
 # ~/.config/hypr/wallpaper-transition says "classic"; the awww transition given here is
@@ -15,12 +18,24 @@ WALLFX="$HOME/.config/hypr/scripts/wallfx"
 WALLFX_VENV="$HOME/.local/share/wallfx/venv/bin/python"
 MODE_FILE="$HOME/.config/hypr/wallpaper-transition"
 APPLY_THEME="$HOME/.config/hypr/scripts/apply-pywal-theme.sh"
+LIVE="$HOME/.config/hypr/scripts/livewall.py"
 
 new=$(readlink -f "$1" 2>/dev/null)
 if [ -z "$new" ] || [ ! -f "$new" ]; then
     notify-send -u critical "Wallpaper" "Not found: $1" 2>/dev/null
     exit 1
 fi
+animated=""
+case "${new,,}" in
+    *.gif|*.mp4|*.webm|*.mkv|*.mov|*.m4v)
+        animated="$new"
+        new=$(python3 "$LIVE" still "$animated") && [ -f "$new" ] || {
+            notify-send -u critical "Wallpaper" "Couldn't read $(basename "$animated") (is ffmpeg installed?)" 2>/dev/null
+            exit 1
+        } ;;
+esac
+# The transition plays over still pictures: stop the animation that is playing now
+python3 "$LIVE" stop
 fallback="${2:-outer}"
 old=$(readlink -f "$CURRENT" 2>/dev/null)
 ln -sf "$new" "$CURRENT"
@@ -58,3 +73,4 @@ fi
 # Recolor while the transition plays
 "$APPLY_THEME" "$new"
 wait
+[ -n "$animated" ] && python3 "$LIVE" play "$animated"

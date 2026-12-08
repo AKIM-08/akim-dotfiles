@@ -44,7 +44,8 @@ CACHE = HOME / ".cache" / "wallpaper-picker"
 STYLE_FILE = HOME / ".config" / "hypr" / "wallpaper-picker-style"
 STYLES = ("carousel", "filmstrip", "fan")
 THUMB_W, THUMB_H = 640, 360
-EXTS = (".jpg", ".jpeg", ".png", ".webp")
+EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".webm", ".mkv", ".mov", ".m4v")
+import livewall  # noqa: E402  (same folder: still frames of GIF / video wallpapers)
 
 
 def xdg_dir(name: str, fallback: str) -> Path:
@@ -103,7 +104,8 @@ def thumb(path: Path):
             return GdkPixbuf.Pixbuf.new_from_file(str(cache))
         except Exception:
             pass
-    pix = load_fill(str(path), THUMB_W, THUMB_H)
+    src = livewall.still_for(path) if livewall.is_animated(path) else path
+    pix = load_fill(str(src), THUMB_W, THUMB_H) if src else None
     if pix:
         CACHE.mkdir(parents=True, exist_ok=True)
         try:
@@ -129,7 +131,7 @@ class Picker(Gtk.Window):
         self.style = style
         self.files = sorted(p for p in WALLS.iterdir() if p.suffix.lower() in EXTS and p.name != "current.jpg") \
             if WALLS.is_dir() else []
-        current = os.path.realpath(WALLS / "current.jpg")
+        current = livewall.current_wallpaper(WALLS)
         self.sel = next((i for i, p in enumerate(self.files) if str(p) == current), 0)
         self.pos = float(self.sel)                     # animated position (follows sel)
         self.thumbs = {}
@@ -329,6 +331,23 @@ class Picker(Gtk.Window):
             cr.set_source_rgba(1, 1, 1, 0.08 * alpha)
             cr.paint()
         cr.restore()
+        badge = livewall.kind(self.files[i]) if self.files else ""
+        if badge:                                      # GIF / VIDEO pill in the top-right corner
+            cr.save()
+            cr.select_font_face("Inter", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            size = max(9.0, min(13.0, w / 16))
+            cr.set_font_size(size)
+            label = "\u25b6 " + badge
+            ext = cr.text_extents(label)
+            bw, bh = ext.x_advance + size * 1.3, size * 1.9
+            bx, by = x + w - bw - size * 0.6, y + size * 0.6
+            cr.set_source_rgba(0.04, 0.04, 0.06, 0.75 * alpha)
+            rounded(cr, bx, by, bw, bh, bh / 2)
+            cr.fill()
+            cr.set_source_rgba(1, 1, 1, alpha)
+            cr.move_to(bx + size * 0.65, by + bh / 2 + ext.height / 2 - 1)
+            cr.show_text(label)
+            cr.restore()
         if outline:
             cr.set_source_rgba(*self.accent, 1)
             cr.set_line_width(4)

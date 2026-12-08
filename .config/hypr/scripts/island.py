@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import quickpanel as qp                                        # noqa: E402  GTK setup + state readers
 from quickpanel import Gdk, GdkPixbuf, GLib, Gtk, have, run, spawn   # noqa: E402
+import livewall                                                # noqa: E402  stills of GIF / video wallpapers
 
 try:
     import cairo
@@ -1252,7 +1253,7 @@ class Island(Gtk.Window):
     # -------------------------------------------------------------- wallpapers
     @staticmethod
     def wallpaper_list():
-        exts = (".jpg", ".jpeg", ".png", ".webp")
+        exts = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".webm", ".mkv", ".mov", ".m4v")
         try:
             return sorted(str(p) for p in WALLPAPERS.iterdir()
                           if p.is_file() and p.suffix.lower() in exts and p.name != "current.jpg")
@@ -1261,7 +1262,7 @@ class Island(Gtk.Window):
 
     def load_walls(self):
         files = self.wallpaper_list()
-        current = os.path.realpath(WALLPAPERS / "current.jpg")
+        current = livewall.current_wallpaper(WALLPAPERS)
         start = files.index(current) if current in files else 0
         shown = [files[(start + i) % len(files)] for i in range(min(len(self.thumbs), len(files)))]
         key = (tuple(shown), current)
@@ -1291,7 +1292,8 @@ class Island(Gtk.Window):
                     except Exception:
                         pix = None
                 if pix is None:
-                    pix = load_fill(path, tw, th)
+                    src = livewall.still_for(path) if livewall.is_animated(path) else path
+                    pix = load_fill(str(src), tw, th) if src else None
                     if pix:
                         try:
                             pix.savev(str(cache), "png", [], [])

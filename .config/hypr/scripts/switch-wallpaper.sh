@@ -12,7 +12,7 @@ STATE_FILE="$HOME/.cache/wal/current_index"
 APPLY_THEME="$HOME/.config/hypr/scripts/apply-pywal-theme.sh"
 
 # Build sorted list of image files (exclude current.jpg)
-mapfile -t images < <(find "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) ! -name 'current.jpg' | sort)
+mapfile -t images < <(find "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.mov' -o -iname '*.m4v' \) ! -name 'current.jpg' | sort)
 
 if [ ${#images[@]} -eq 0 ]; then
     notify-send "Wallpaper Switcher" "No wallpapers found in $WALLPAPER_DIR" -u critical

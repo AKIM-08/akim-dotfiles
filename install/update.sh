@@ -243,6 +243,9 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         swaync-client -R >/dev/null 2>&1; swaync-client -rs >/dev/null 2>&1
         restarted+=("notifications")
     fi
+    if changed scripts/livewall.py; then
+        python3 "$HOME/.config/hypr/scripts/livewall.py" restore >/dev/null 2>&1   # running player gets the new code
+    fi
     if changed scripts/idle.py; then
         python3 "$HOME/.config/hypr/scripts/idle.py" start >/dev/null 2>&1
         restarted+=("idle times")
