@@ -15,8 +15,21 @@ if [ "${1:-}" = "--remove" ]; then
 fi
 
 echo "==> Installing the build tools (asks for your password)"
-sudo apt-get install -y git meson ninja-build pkg-config gcc libmpv-dev libwayland-dev \
-    wayland-protocols libegl-dev >/dev/null || { echo "apt failed (no internet?)"; exit 1; }
+# Build files (-dev) must match the libraries already installed. Hyprland from backports brings
+# newer ones (libxkbcommon, wayland): the plain -dev packages would downgrade them, so ask for
+# the -dev version that matches each installed library.
+pkgs=(git meson ninja-build pkg-config gcc libmpv-dev wayland-protocols libegl-dev)
+for pair in libxkbcommon-dev:libxkbcommon0 libwayland-dev:libwayland-client0; do
+    dev=${pair%%:*} lib=${pair#*:}
+    v=$(dpkg-query -W -f='${Status} ${Version}' "$lib" 2>/dev/null | awk '/install ok installed/ {print $4}')
+    if [ -n "$v" ]; then pkgs+=("$dev=$v"); else pkgs+=("$dev"); fi
+done
+backports="$(. /etc/os-release 2>/dev/null; echo "${VERSION_CODENAME:-trixie}")-backports"
+if ! sudo apt-get install -y "${pkgs[@]}" >/dev/null 2>&1; then
+    echo "    matching versions not found; trying $backports..."
+    sudo apt-get install -y -t "$backports" "${pkgs[@]%%=*}" >/dev/null \
+        || { echo "apt couldn't install the build tools (see the message above)."; exit 1; }
+fi
 
 echo "==> Downloading mpvpaper $VERSION"
 git clone -q --depth 1 --branch "$VERSION" https://github.com/GhostNaN/mpvpaper "$SRC/mpvpaper" \
