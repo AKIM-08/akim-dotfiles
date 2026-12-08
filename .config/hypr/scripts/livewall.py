@@ -44,6 +44,13 @@ ANIMATED = VIDEO | GIF
 DEFAULTS = {"battery": "pause", "sound": False}
 LOG = STILLS / "player.log"
 LIGHT = STILLS / "videos"                       # light copies of heavy videos
+SETUP = STILLS / "player-setup"                 # the player setup that stayed light last time
+# Ways to run mpv, tried in turn when one keeps a CPU thread busy; the one that stays light is kept.
+SETUPS = [
+    ("graphics chip", ["hwdec=auto-safe"]),
+    ("processor decoding", ["hwdec=no", "vd-lavc-threads=2"]),
+    ("graphics chip, no sync", ["hwdec=auto-safe", "video-sync=desync", "scale=bilinear", "dither=no"]),
+]
 DEVNULL = subprocess.DEVNULL
 
 
@@ -343,6 +350,39 @@ def cpu_ticks(pids):
     return total
 
 
+def thread_ticks(pids):
+    """{tid: (thread name, cpu ticks)} for every thread of the player."""
+    out = {}
+    for pid in pids:
+        for task in Path(f"/proc/{pid}/task").glob("*"):
+            try:
+                raw = (task / "stat").read_text()
+                name = raw[raw.index("(") + 1:raw.rindex(")")]
+                f = raw.rsplit(")", 1)[1].split()
+                out[task.name] = (name, int(f[11]) + int(f[12]))
+            except (OSError, ValueError, IndexError):
+                continue
+    return out
+
+
+def busiest(before, after, seconds):
+    """'name 98%, name 4%' for the threads that used the most CPU between two snapshots."""
+    use = []
+    for tid, (name, ticks) in after.items():
+        if tid in before:
+            use.append(((ticks - before[tid][1]) / CLK / seconds, name))
+    use.sort(reverse=True)
+    return ", ".join(f"{name} {load:.0%}" for load, name in use[:4] if load >= 0.01) or "none"
+
+
+def saved_setup():
+    try:
+        i = int(SETUP.read_text().strip())
+        return i if 0 <= i < len(SETUPS) else 0
+    except (OSError, ValueError):
+        return 0
+
+
 def awww(path):
     subprocess.run(["awww", "img", str(path), "--transition-type", "none", "--resize", "crop"],
                    stdout=DEVNULL, stderr=DEVNULL, timeout=20)
@@ -445,6 +485,10 @@ def watch_player():
     watch = (0, 0.0)                   # (cpu ticks, time) at the last check
     heavy_restarts = []                # times of watchdog restarts (capped)
     too_heavy_until = 0.0              # still picture until then (the player stayed heavy)
+    setup = saved_setup()              # index in SETUPS
+    tried = 0                          # setups tried since the last light one
+    threads = {}                       # per-thread cpu ticks at the last check
+    light_since = None                 # when the current player was first seen light
     last_report = 0.0
     while True:
         if not still_chosen():
@@ -475,7 +519,7 @@ def watch_player():
                         notify("The video wallpaper keeps stopping; showing a still picture.")
                         break
                 SOCK.unlink(missing_ok=True)
-                opts = ["loop-file=inf", "hwdec=auto-safe", "panscan=1.0", "msg-level=all=warn",
+                opts = ["loop-file=inf", *SETUPS[setup][1], "panscan=1.0", "msg-level=all=warn",
                         f"input-ipc-server={SOCK}"]
                 if not cfg["sound"]:
                     opts.append("no-audio")
@@ -486,8 +530,8 @@ def watch_player():
                                           stdin=DEVNULL, stdout=logf, stderr=logf)
                 logf.close()
                 frozen, started = False, time.monotonic()
-                busy, watch = 0, (0, 0.0)
-                log(f"mpvpaper started ({want})")
+                busy, watch, threads, light_since = 0, (0, 0.0), {}, None
+                log(f"mpvpaper started ({want}, {SETUPS[setup][0]})")
                 sound = cfg["sound"]
             elif want == "pause":
                 if time.monotonic() - started > 2:         # its first frame is on screen by now
@@ -499,21 +543,36 @@ def watch_player():
             else:
                 # watchdog: a playing 1080p video with hardware decoding costs ~1-3% of a thread;
                 # mpv sometimes slips into a mode that keeps a whole thread busy
-                now, ticks = time.monotonic(), cpu_ticks(player_pids())
+                pids = player_pids()
+                now, ticks, snap = time.monotonic(), cpu_ticks(pids), thread_ticks(pids)
                 if watch[1] and now > watch[1]:
                     load = (ticks - watch[0]) / CLK / (now - watch[1])    # 1.0 = one full thread
                     busy = busy + 1 if load > 0.2 else 0
                     if now - last_report > 600 or busy == 1:
                         log(f"playing: {load:.0%} of a CPU thread, decoding: {ipc_get('hwdec-current') or 'software'}, "
-                            f"dropped frames: {ipc_get('frame-drop-count')}")
+                            f"dropped frames: {ipc_get('frame-drop-count')}, "
+                            f"busiest threads: {busiest(threads, snap, now - watch[1])}")
                         last_report = now
+                    if busy:
+                        light_since = None
+                    elif light_since is None:
+                        light_since = now
+                    elif now - light_since > 120 and tried:          # this setup stays light: keep it
+                        log(f"'{SETUPS[setup][0]}' stays light ({load:.0%}): keeping it")
+                        try:
+                            SETUP.write_text(f"{setup}\n")
+                        except OSError:
+                            pass
+                        tried = 0
                     if busy >= 10:                                       # ~30 s
                         heavy_restarts = [t for t in heavy_restarts if now - t < 1800] + [now]
                         kill_player()
                         player = None
                         busy, watch = 0, (0, 0.0)
                         if len(heavy_restarts) <= 3:
-                            log(f"player stuck at {load:.0%} of a thread for 30 s: restarting it")
+                            setup, tried = (setup + 1) % len(SETUPS), tried + 1
+                            log(f"player stuck at {load:.0%} of a thread for 30 s: restarting it "
+                                f"with '{SETUPS[setup][0]}'")
                         else:
                             log("still heavy after 3 restarts in 30 min: still picture for 30 min")
                             notify("The video wallpaper was using too much CPU. Showing a still picture; "
@@ -521,13 +580,13 @@ def watch_player():
                             heavy_restarts, too_heavy_until = [], now + 1800
                         time.sleep(1)
                         continue
-                watch = (ticks, now)
+                watch, threads = (ticks, now), snap
         elif want != shown:
             # GIF: awww plays it; paused or still means showing the still frame
             awww(path if want == "play" else (still or path))
             log(f"gif: {want}")
         if want != shown and want == "still" and video:
-            log("still picture (on battery)")
+            log("still picture")
         shown = want
         time.sleep(3)
     kill_player()
