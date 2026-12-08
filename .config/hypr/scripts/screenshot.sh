@@ -447,25 +447,42 @@ print(f'{mon_target} {mic_target} {sink_name}')
     if [ "$RECORDER" = "wf-recorder" ]; then
         local GEOM_ARGS=() VIDEO_ARGS=()
         [ -n "$geom" ] && GEOM_ARGS=(-g "$geom")
-        # VA-API needs the frames turned into nv12 on the graphics chip (scale_vaapi); without that
-        # filter it fails and everything ends up encoded on the CPU (a whole thread for 1080p).
-        if [ -e /dev/dri/renderD128 ] && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi; then
-            VIDEO_ARGS=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
+        # Encoding on the graphics chip (VA-API) keeps the CPU and the fan quiet. It needs the frames
+        # turned into nv12 there (scale_vaapi), and a driver that can encode: on older Intel chips
+        # (up to Kaby Lake) the free iHD driver often can't, the i965 one can. Each way is tried
+        # once; the one that records is remembered.
+        local VA_OK="$HOME/.cache/akim-dotfiles/recorder-vaapi" try drv dma ok=""
+        local VA_BASE=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
+        local tries=()
+        if [ -e /dev/dri/renderD128 ]; then
+            [ -s "$VA_OK" ] && tries+=("$(cat "$VA_OK")")
+            tries+=("default|dmabuf" "default|no-dmabuf")
+            ls /usr/lib/*/dri/i965_drv_video.so /usr/lib/dri/i965_drv_video.so >/dev/null 2>&1 &&
+                tries+=("i965|dmabuf" "i965|no-dmabuf")
         fi
+        for try in "${tries[@]}"; do
+            drv=${try%|*}; dma=${try#*|}
+            VIDEO_ARGS=("${VA_BASE[@]}")
+            [ "$dma" = "no-dmabuf" ] && VIDEO_ARGS+=(--no-dmabuf)
+            echo "[$(date)] trying VA-API: driver $drv, $dma" >> /tmp/screenrec.log
+            if [ "$drv" = "default" ]; then
+                wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
+            else
+                LIBVA_DRIVER_NAME="$drv" wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
+            fi
+            sleep 1.5
+            if pgrep -x wf-recorder >/dev/null; then
+                ok=1
+                mkdir -p "${VA_OK%/*}" && echo "$try" > "$VA_OK"
+                echo "[$(date)] encoding on the graphics chip (VA-API, driver $drv, $dma)" >> /tmp/screenrec.log
+                break
+            fi
+            rm -f "$REC_FILE"
+        done
         # On the CPU: a fast x264 preset (bigger file, a fraction of the work of the default one)
         local CPU_ARGS=(-c libx264 -p preset=superfast -p crf=23)
-        if [ ${#VIDEO_ARGS[@]} -gt 0 ]; then
-            wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
-            sleep 1.2
-            if pgrep -x wf-recorder >/dev/null; then
-                echo "[$(date)] encoding on the graphics chip (VA-API)" >> /tmp/screenrec.log
-            else
-                echo "[$(date)] VA-API encoding failed, using the CPU" >> /tmp/screenrec.log
-                rm -f "$REC_FILE"
-                VIDEO_ARGS=()
-            fi
-        fi
-        if [ ${#VIDEO_ARGS[@]} -eq 0 ]; then
+        if [ -z "$ok" ]; then
+            [ ${#tries[@]} -gt 0 ] && rm -f "$VA_OK"
             wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${CPU_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
             echo "[$(date)] encoding on the CPU (x264 superfast)" >> /tmp/screenrec.log
         fi

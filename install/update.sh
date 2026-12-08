@@ -56,7 +56,8 @@ va_driver() {
     local v
     for v in /sys/class/drm/card*/device/vendor; do
         case "$(cat "$v" 2>/dev/null)" in
-            0x8086) echo "intel-media-va-driver|Intel graphics decode videos (video wallpapers, browsers) with it, not the CPU"; return ;;
+            0x8086) echo "intel-media-va-driver|Intel graphics decode videos (video wallpapers, browsers) with it, not the CPU"
+                    echo "i965-va-driver|older Intel graphics (up to 2017) record the screen with it instead of the CPU"; return ;;
             0x1002) echo "mesa-va-drivers|AMD graphics decode videos (video wallpapers, browsers) with it, not the CPU"; return ;;
         esac
     done
