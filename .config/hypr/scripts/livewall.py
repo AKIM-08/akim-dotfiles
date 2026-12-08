@@ -105,25 +105,29 @@ def config() -> dict:
     return c
 
 
-def on_battery() -> bool:
-    """A discharging battery decides (what btop shows); some laptops' charger entry doesn't say
-    "offline" reliably. Without a battery status, the charger's online flag."""
-    base = Path("/sys/class/power_supply")
-    statuses = []
-    for ps in base.glob("*"):
+def power_readings():
+    """What the kernel says, e.g. "BAT0=Discharging AC=0" (written to the log on every change)."""
+    parts = []
+    for ps in sorted(Path("/sys/class/power_supply").glob("*")):
         try:
-            if (ps / "type").read_text().strip() == "Battery":
-                statuses.append((ps / "status").read_text().strip())
+            kind = (ps / "type").read_text().strip()
+            if kind == "Battery":
+                parts.append(f"{ps.name}={(ps / 'status').read_text().strip()}")
+            elif kind == "Mains":
+                parts.append(f"{ps.name}={(ps / 'online').read_text().strip()}")
         except OSError:
             continue
-    if statuses:
-        return "Discharging" in statuses
-    try:
-        for ps in base.iterdir():
-            if (ps / "type").read_text().strip() == "Mains":
-                return (ps / "online").read_text().strip() != "1"
-    except OSError:
-        pass
+    return " ".join(parts)
+
+
+def on_battery(readings=None) -> bool:
+    """On battery when any sign says so: a discharging battery (what btop shows) or a charger
+    reported unplugged. A laptop that misreports one of them is still caught by the other."""
+    readings = power_readings() if readings is None else readings
+    for item in readings.split():
+        name, _, value = item.partition("=")
+        if value == "Discharging" or value == "0":
+            return True
     return False
 
 
@@ -345,6 +349,19 @@ def awww(path):
 
 
 def daemon():
+    try:
+        return watch_player()
+    except SystemExit:
+        raise
+    except BaseException:
+        import traceback
+        log("watcher crashed, stopping the player:\n" + traceback.format_exc())
+        signal_all(signal.SIGCONT)
+        signal_all(signal.SIGTERM)
+        return 1
+
+
+def watch_player():
     RUN.mkdir(parents=True, exist_ok=True)
     PIDFILE.write_text(f"{os.getpid()}\n")
     try:
@@ -420,24 +437,28 @@ def daemon():
         source = light_copy(path, still_chosen)
         if source is None:
             return 0
-    log(f"start: {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
+    log(f"start (watcher v3): {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
 
     restarts = 0
     last_want = None
     busy = 0                           # rounds in a row where the player used too much CPU
     watch = (0, 0.0)                   # (cpu ticks, time) at the last check
     heavy_restarts = []                # times of watchdog restarts (capped)
+    too_heavy_until = 0.0              # still picture until then (the player stayed heavy)
     last_report = 0.0
     while True:
         if not still_chosen():
             log("stop: another wallpaper was chosen")
             break
         cfg = config()
-        battery = on_battery()
+        readings = power_readings()
+        battery = on_battery(readings)
         want = cfg["battery"] if battery else "play"
-        if want != last_want:
-            log(f"{'on battery' if battery else 'charging'} -> {want}")
-            last_want = want
+        if time.monotonic() < too_heavy_until:
+            want = "still"                     # the player kept eating a CPU thread: rest a while
+        if (want, readings) != last_want:
+            log(f"{'on battery' if battery else 'charging'} [{readings or 'no power info'}] -> {want}")
+            last_want = (want, readings)
         if video:
             alive = bool(player_pids())
             if alive and sound is not None and cfg["sound"] != sound:
@@ -488,15 +509,18 @@ def daemon():
                         last_report = now
                     if busy >= 10:                                       # ~30 s
                         heavy_restarts = [t for t in heavy_restarts if now - t < 1800] + [now]
+                        kill_player()
+                        player = None
+                        busy, watch = 0, (0, 0.0)
                         if len(heavy_restarts) <= 3:
                             log(f"player stuck at {load:.0%} of a thread for 30 s: restarting it")
-                            kill_player()
-                            player = None
-                            busy, watch = 0, (0, 0.0)
-                            time.sleep(1)
-                            continue
-                        if len(heavy_restarts) == 4:
-                            log("still heavy after 3 restarts in 30 min: leaving it as it is")
+                        else:
+                            log("still heavy after 3 restarts in 30 min: still picture for 30 min")
+                            notify("The video wallpaper was using too much CPU. Showing a still picture; "
+                                   "the video tries again in 30 minutes.")
+                            heavy_restarts, too_heavy_until = [], now + 1800
+                        time.sleep(1)
+                        continue
                 watch = (ticks, now)
         elif want != shown:
             # GIF: awww plays it; paused or still means showing the still frame
