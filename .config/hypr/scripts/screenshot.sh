@@ -447,17 +447,27 @@ print(f'{mon_target} {mic_target} {sink_name}')
     if [ "$RECORDER" = "wf-recorder" ]; then
         local GEOM_ARGS=() VIDEO_ARGS=()
         [ -n "$geom" ] && GEOM_ARGS=(-g "$geom")
+        # VA-API needs the frames turned into nv12 on the graphics chip (scale_vaapi); without that
+        # filter it fails and everything ends up encoded on the CPU (a whole thread for 1080p).
         if [ -e /dev/dri/renderD128 ] && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi; then
-            VIDEO_ARGS=(-c h264_vaapi -d /dev/dri/renderD128)
+            VIDEO_ARGS=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
         fi
-        wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
+        # On the CPU: a fast x264 preset (bigger file, a fraction of the work of the default one)
+        local CPU_ARGS=(-c libx264 -p preset=superfast -p crf=23)
         if [ ${#VIDEO_ARGS[@]} -gt 0 ]; then
+            wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
             sleep 1.2
-            if ! pgrep -x wf-recorder >/dev/null; then
+            if pgrep -x wf-recorder >/dev/null; then
+                echo "[$(date)] encoding on the graphics chip (VA-API)" >> /tmp/screenrec.log
+            else
                 echo "[$(date)] VA-API encoding failed, using the CPU" >> /tmp/screenrec.log
                 rm -f "$REC_FILE"
-                wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
+                VIDEO_ARGS=()
             fi
+        fi
+        if [ ${#VIDEO_ARGS[@]} -eq 0 ]; then
+            wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${CPU_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
+            echo "[$(date)] encoding on the CPU (x264 superfast)" >> /tmp/screenrec.log
         fi
     else
         if [ -n "$geom" ]; then
