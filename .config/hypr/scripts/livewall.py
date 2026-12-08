@@ -375,6 +375,31 @@ def busiest(before, after, seconds):
     return ", ".join(f"{name} {load:.0%}" for load, name in use[:4] if load >= 0.01) or "none"
 
 
+CAP = "15%"                                     # of one CPU thread: a healthy player needs 1-7%
+_cap = None
+
+
+def cpu_cap():
+    """A command prefix that runs the player in a systemd scope with a CPU limit, or [].
+
+    mpvpaper's own drawing loop sometimes keeps a whole thread busy (seen on Intel graphics with
+    every decoder). Drawing a 30 fps video needs a few percent, so a short-period limit leaves the
+    video smooth and takes the rest away. The 10 ms period keeps the pauses shorter than a frame."""
+    global _cap
+    if _cap is None:
+        prefix = ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                  "-p", f"CPUQuota={CAP}", "-p", "CPUQuotaPeriodSec=10ms", "--"]
+        try:
+            ok = subprocess.run([*prefix, "true"], stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL,
+                                timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        _cap = prefix if ok else []
+        if not ok:
+            log("no systemd user session: the player runs without a CPU limit")
+    return _cap
+
+
 def saved_setup():
     try:
         i = int(SETUP.read_text().strip())
@@ -477,7 +502,7 @@ def watch_player():
         source = light_copy(path, still_chosen)
         if source is None:
             return 0
-    log(f"start (watcher v3): {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
+    log(f"start (watcher v4): {Path(path).name}" + (f" (playing {Path(source).name})" if source != path else ""))
 
     restarts = 0
     last_want = None
@@ -526,12 +551,13 @@ def watch_player():
                 if want == "pause":
                     opts.append("pause")
                 logf = LOG.open("a", encoding="utf-8")     # mpv's warnings (e.g. no hardware decoding)
-                player = subprocess.Popen(["mpvpaper", "-o", " ".join(opts), "ALL", source],
+                player = subprocess.Popen([*cpu_cap(), "mpvpaper", "-o", " ".join(opts), "ALL", source],
                                           stdin=DEVNULL, stdout=logf, stderr=logf)
                 logf.close()
                 frozen, started = False, time.monotonic()
                 busy, watch, threads, light_since = 0, (0, 0.0), {}, None
-                log(f"mpvpaper started ({want}, {SETUPS[setup][0]})")
+                log(f"mpvpaper started ({want}, {SETUPS[setup][0]}"
+                    + (f", limited to {CAP} of a thread)" if cpu_cap() else ")"))
                 sound = cfg["sound"]
             elif want == "pause":
                 if time.monotonic() - started > 2:         # its first frame is on screen by now
