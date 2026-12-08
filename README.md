@@ -213,6 +213,7 @@ env = __GLX_VENDOR_LIBRARY_NAME,nvidia
 | Outline transition does nothing | Run `wallfx-setup.sh` (above); the last run is logged in `~/.cache/wallfx/last.log` |
 | Bluetooth missing | `sudo systemctl enable --now bluetooth` |
 | Language didn't change | Log out and back in; the new language applies at login |
+| VMware Workstation closes when you click into a VM | `vmware-fix` (ignores the keyboard error XWayland sends it; `vmware-fix remove` undoes it) |
 
 ## Credits
 

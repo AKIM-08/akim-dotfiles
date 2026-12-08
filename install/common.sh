@@ -372,6 +372,7 @@ setup_nautilus_kitty
 
 # akim-update: later updates in one command (pull + copy only what changed, settings kept)
 ln -sf "$REPO_ROOT/install/update.sh" "$HOME/.local/bin/akim-update" 2>/dev/null     && chmod +x "$REPO_ROOT/install/update.sh" && echo "--> Update later with: akim-update"
+ln -sf "$REPO_ROOT/install/vmware-fix.sh" "$HOME/.local/bin/vmware-fix" 2>/dev/null && chmod +x "$REPO_ROOT/install/vmware-fix.sh"
 
 echo "=========================================================================="
 echo " Common configuration deployment complete."

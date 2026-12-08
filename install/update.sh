@@ -71,6 +71,25 @@ check_bt_audio() {
     say "  To fix it: sudo apt install libspa-0.2-bluetooth"
 }
 
+# VMware Workstation closes when you click into a VM under Hyprland (an XKEYBOARD error from
+# XWayland). install/vmware-fix.sh fixes it for VMware only; offered once when VMware is installed.
+check_vmware() {
+    ln -sf "$REPO/install/vmware-fix.sh" "$HOME/.local/bin/vmware-fix" 2>/dev/null
+    [ -x /usr/bin/vmware ] || return 0
+    [ -f "$HOME/.local/lib/vmware-xkb-fix.so" ] && return 0
+    local asked="$HOME/.cache/akim-dotfiles/vmware-fix-asked"
+    [ -f "$asked" ] && return 0
+    warn "VMware Workstation is installed: under Hyprland it closes when you click into a VM."
+    if [ -t 0 ]; then
+        printf '  Set up the fix now? (no password needed) [Y/n] '
+        read -r answer
+        mkdir -p "${asked%/*}" && touch "$asked"
+        case "$answer" in [nN]*) say "  Later: vmware-fix" ;; *) bash "$REPO/install/vmware-fix.sh" install | sed 's/^/  /' ;; esac
+        return 0
+    fi
+    say "  To fix it: vmware-fix"
+}
+
 # Older installers set WaylandEnable=false in GDM, which hides Hyprland from the login screen's
 # session menu. Offer to undo it (needs the password, so it asks first; never silently).
 check_gdm() {
@@ -102,7 +121,7 @@ if [ "${1:-}" != "--apply" ]; then
     behind=$(git rev-list --count "HEAD..$upstream" 2>/dev/null || echo 0)
     if [ "$behind" -eq 0 ]; then
         say "${G}Dotfiles already up to date.${N}"
-        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; check_bt_audio; }
+        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; check_bt_audio; check_vmware; }
         exit 0
     fi
     say "$behind new change(s):"
@@ -249,4 +268,5 @@ $installer && warn "The installer changed too (new packages or system setup). Wh
 update_kitty
 check_gdm
 check_bt_audio
+check_vmware
 say "${G}Done.${N}"
