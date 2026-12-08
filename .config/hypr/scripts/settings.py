@@ -297,7 +297,8 @@ def css_for(c: dict) -> str:
     bg, fg, acc = c["bg"], c["fg"], c["accent"]
     return f"""
     * {{ font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif; color: {fg}; outline-style: none; }}
-    window.settings {{ background: {rgba(bg, 0.95)}; border-radius: 18px; }}
+    window.settings {{ background: transparent; }}
+    .shell {{ background: {rgba(bg, 0.84)}; border-radius: 18px; }}
     .sidebar {{ background: {rgba(fg, 0.025)}; border-right: 1px solid {rgba(fg, 0.08)}; padding: 22px 14px 14px 14px; }}
     .app-title {{ font-size: 21px; font-weight: 700; margin: 0 0 12px 6px; }}
     entry.search {{
@@ -527,7 +528,9 @@ class Settings(Gtk.Window):
         self.current = None
         self.tab = None
 
-        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        # the window is app-paintable (rounded, see-through), so GTK doesn't paint its background:
+        # this box carries it, or dark text would sit straight on the wallpaper in light mode
+        outer = add_class(Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL), "shell")
         self.add(outer)
 
         # Sidebar

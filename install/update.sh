@@ -49,26 +49,36 @@ update_kitty() {
     bash "$REPO/install/kitty-latest.sh" --update --quiet || warn "kitty update failed (try: kitty-update)"
 }
 
-# Sound through Bluetooth headphones needs PipeWire's Bluetooth part, which older installers didn't
-# install: without it headphones connect but stay silent. Offer it (asks first; never silently).
-check_bt_audio() {
+# Packages added to the installer after some people installed: offered here so they don't have to
+# run the whole installer again (asks before using sudo; never silently).
+check_packages() {
     command -v dpkg >/dev/null || return 0
-    dpkg -s libspa-0.2-bluetooth 2>/dev/null | grep -q '^Status: install ok installed' && return 0
-    warn "Bluetooth headphones can't play sound yet (the package libspa-0.2-bluetooth is missing)."
+    local pkg why missing=() reasons=()
+    while IFS='|' read -r pkg why; do
+        dpkg -s "$pkg" 2>/dev/null | grep -q '^Status: install ok installed' && continue
+        missing+=("$pkg"); reasons+=("$why")
+    done <<'EOF'
+libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it
+xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode
+EOF
+    [ ${#missing[@]} -gt 0 ] || return 0
+    warn "Missing package(s):"
+    for i in "${!missing[@]}"; do say "  ${missing[$i]}: ${reasons[$i]}"; done
     if [ -t 0 ]; then
-        printf '  Install it now? It asks for your password. [Y/n] '
+        printf '  Install now? It asks for your password. [Y/n] '
         read -r answer
         case "$answer" in [nN]*) ;; *)
-            if sudo apt-get install -y libspa-0.2-bluetooth >/dev/null; then
-                systemctl --user restart wireplumber pipewire pipewire-pulse 2>/dev/null
-                say "  ${G}Installed:${N} reconnect your headphones and the sound goes to them."
+            if sudo apt-get install -y "${missing[@]}" >/dev/null; then
+                case " ${missing[*]} " in *" libspa-0.2-bluetooth "*)
+                    systemctl --user restart wireplumber pipewire pipewire-pulse 2>/dev/null ;; esac
+                say "  ${G}Installed.${N} Log out and back in if something still looks off."
             else
-                warn "Install failed (no internet?). Try: sudo apt install libspa-0.2-bluetooth"
+                warn "Install failed (no internet?). Try: sudo apt install ${missing[*]}"
             fi
             return 0 ;;
         esac
     fi
-    say "  To fix it: sudo apt install libspa-0.2-bluetooth"
+    say "  To install: sudo apt install ${missing[*]}"
 }
 
 # VMware Workstation closes when you click into a VM under Hyprland (an XKEYBOARD error from
@@ -121,7 +131,7 @@ if [ "${1:-}" != "--apply" ]; then
     behind=$(git rev-list --count "HEAD..$upstream" 2>/dev/null || echo 0)
     if [ "$behind" -eq 0 ]; then
         say "${G}Dotfiles already up to date.${N}"
-        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; check_bt_audio; check_vmware; }
+        [ "$mode" = "--check" ] || [ "$mode" = "--dry-run" ] || { update_kitty; check_gdm; check_packages; check_vmware; }
         exit 0
     fi
     say "$behind new change(s):"
@@ -267,6 +277,6 @@ $installer && warn "The installer changed too (new packages or system setup). Wh
     cd $REPO && ./install.sh"
 update_kitty
 check_gdm
-check_bt_audio
+check_packages
 check_vmware
 say "${G}Done.${N}"

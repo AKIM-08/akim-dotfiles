@@ -966,6 +966,22 @@ background_tasks() {
     disown
 }
 
+# GTK4 apps read ~/.config/gtk-4.0/gtk.css only when they start. After switching between light
+# and dark, Files (Nautilus) is reopened at the same folders so it follows right away.
+restart_nautilus() {
+    pgrep -x nautilus >/dev/null 2>&1 || return 0
+    local uris u
+    uris=$(timeout 2 gdbus call --session --dest org.freedesktop.FileManager1 \
+        --object-path /org/freedesktop/FileManager1 --method org.freedesktop.DBus.Properties.Get \
+        org.freedesktop.FileManager1 OpenWindowsWithLocations 2>/dev/null \
+        | grep -o "'[a-z][a-z0-9+.-]*://[^']*'" | tr -d "'" | awk '!seen[$0]++')
+    nautilus -q >/dev/null 2>&1
+    for _ in $(seq 1 30); do pgrep -x nautilus >/dev/null 2>&1 || break; sleep 0.1; done
+    while IFS= read -r u; do
+        [ -n "$u" ] && setsid -f nautilus --new-window "$u" >/dev/null 2>&1
+    done <<< "$uris"
+}
+
 list_wallpapers() {
     find -L "$WALLPAPER_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
         ! -name 'current.jpg' 2>/dev/null | sort
@@ -1023,7 +1039,12 @@ if [ ! -f "$PALETTE/colors.json" ]; then
 fi
 touch "$PALETTE"   # mark as recently used for pruning
 
+OLD_MODE=$(cat "$WAL_CACHE/mode" 2>/dev/null)
 apply_palette "$PALETTE"
 reload_ui
+if [ "${OLD_MODE:-dark}" != "$MODE" ]; then
+    (exec 8>&-; restart_nautilus) >/dev/null 2>&1 &
+    disown
+fi
 background_tasks
 echo "--> Theme applied successfully."

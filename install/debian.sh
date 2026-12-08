@@ -110,6 +110,7 @@ APT_CORE_PKGS=(
     libspa-0.2-bluetooth
     xdg-desktop-portal
     xdg-desktop-portal-hyprland
+    xdg-desktop-portal-gtk
     fonts-jetbrains-mono
     fonts-font-awesome
     fonts-nerd-symbols
