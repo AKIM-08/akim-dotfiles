@@ -289,9 +289,34 @@ def daemon():
     shown = None                       # "play" / "pause" / "still" as last applied
     sound = None
 
+    frozen = False                     # mpvpaper stopped with SIGSTOP (paused on battery)
+    started = 0.0
+
+    def freeze(on):
+        """Pause for real: a paused mpvpaper still redraws every frame (a whole CPU thread), a
+        stopped process keeps showing the last frame and costs nothing."""
+        nonlocal frozen
+        if not player or player.poll() is not None or frozen == on:
+            return
+        try:
+            if on:
+                ipc("set_property", "pause", True)         # sound and the video clock stop too
+                player.send_signal(signal.SIGSTOP)
+            else:
+                player.send_signal(signal.SIGCONT)
+                time.sleep(0.2)
+                ipc("set_property", "pause", False)
+        except OSError:
+            return
+        frozen = on
+        log("paused (on battery)" if on else "playing")
+
     def kill_player():
-        nonlocal player
+        nonlocal player, frozen
         if player and player.poll() is None:
+            if frozen:
+                player.send_signal(signal.SIGCONT)        # a stopped process can't handle SIGTERM
+                frozen = False
             player.terminate()
             try:
                 player.wait(3)
@@ -357,15 +382,16 @@ def daemon():
                 player = subprocess.Popen(["mpvpaper", "-o", " ".join(opts), "ALL", source],
                                           stdin=DEVNULL, stdout=logf, stderr=logf)
                 logf.close()
+                frozen, started = False, time.monotonic()
                 log(f"mpvpaper started ({want})")
                 sound = cfg["sound"]
-            elif want != shown:
-                # the socket may not be up yet right after a start: retried on the next round
-                if not ipc("set_property", "pause", want == "pause"):
-                    log("mpvpaper didn't answer yet; trying again")
-                    time.sleep(3)
-                    continue
-                log("paused (on battery)" if want == "pause" else "playing")
+            elif want == "pause":
+                if time.monotonic() - started > 2:         # its first frame is on screen by now
+                    freeze(True)
+            elif frozen:
+                freeze(False)
+            elif shown == "pause":                         # started paused, never frozen yet
+                ipc("set_property", "pause", False)
         elif want != shown:
             # GIF: awww plays it; paused or still means showing the still frame
             awww(path if want == "play" else (still or path))
