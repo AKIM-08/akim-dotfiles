@@ -248,6 +248,19 @@ capture_swappy() {
 }
 
 REC_META="/tmp/wf_rec_active.info"
+# The script that is starting a recording (countdown, area selection, encoder tests): for those few
+# seconds wf-recorder isn't running yet, but the key must still stop it rather than start another
+REC_STARTER="${XDG_RUNTIME_DIR:-/tmp}/screenrec-starter.pid"
+
+recording_active() {
+    if pgrep -x wf-recorder &>/dev/null || pgrep -x wl-screenrec &>/dev/null; then
+        return 0
+    fi
+    local pid
+    pid=$(cat "$REC_STARTER" 2>/dev/null)
+    [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null &&
+        tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "screenshot.sh"
+}
 
 # Helper: Unload any active loopback modules to prevent mic bleeding into desktop/speaker audio
 cleanup_loopback() {
@@ -272,8 +285,22 @@ cleanup_loopback() {
 
 toggle_recording() {
     local REC_TARGET="${1:-ask}"          # area / screen from the capture bar; ask = choose with slurp
-    # If already running, STOP recording, filter noise, and clean up
-    if pgrep -x wf-recorder &>/dev/null || pgrep -x wl-screenrec &>/dev/null; then
+    # If already running (or still starting), STOP recording, filter noise, and clean up
+    if recording_active; then
+        # still starting: end that script first (its countdown, area selection or encoder test),
+        # so it can't launch the recorder after this
+        local starter
+        starter=$(cat "$REC_STARTER" 2>/dev/null)
+        if [ -n "$starter" ] && [ "$starter" != "$$" ] && kill -0 "$starter" 2>/dev/null; then
+            kill "$starter" 2>/dev/null
+            pkill -f "capture.py countdown" 2>/dev/null
+            pkill -x slurp 2>/dev/null
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$starter" 2>/dev/null || break
+                sleep 0.2
+            done
+        fi
+        rm -f "$REC_STARTER"
         pkill -INT -x wf-recorder 2>/dev/null || true
         pkill -INT -x wl-screenrec 2>/dev/null || true
         pkill -f "record-border.py" 2>/dev/null || true
@@ -303,8 +330,14 @@ toggle_recording() {
         echo "[$(date)] Stop requested. File: $saved_file, Mode: $saved_mode" >> /tmp/screenrec.log
 
         if command -v notify-send &>/dev/null; then
-            notify-send -a "Screen Recorder" -u low -t 4000 -h string:x-canonical-private-synchronous:screenrec \
-                -i video-x-generic "Recording saved" "$(basename "${saved_file:-recording}") in $VID_DIR"
+            if [ -n "$saved_file" ] && [ -s "$saved_file" ]; then
+                notify-send -a "Screen Recorder" -u low -t 4000 -h string:x-canonical-private-synchronous:screenrec \
+                    -i video-x-generic "Recording saved" "$(basename "$saved_file") in $VID_DIR"
+            else
+                [ -n "$saved_file" ] && rm -f "$saved_file"
+                notify-send -a "Screen Recorder" -u low -t 2500 -h string:x-canonical-private-synchronous:screenrec \
+                    -i video-x-generic "Recording cancelled" "It was stopped before it started"
+            fi
         fi
         exit 0
     fi
@@ -543,6 +576,7 @@ print(f'{mon_target} {mic_target} {sink_name}')
 
     # Record metadata and debug log
     echo "${audio_choice}|${REC_FILE}" > "$REC_META"
+    echo "$$" > "$REC_STARTER"
     echo "[$(date)] Starting record: Choice='$audio_choice', Target='$AUDIO_TARGET', File='$REC_FILE', Mic='$MIC_NAME', Sink='$SINK_NAME', Mon='$MON_NAME'" >> /tmp/screenrec.log
 
     # 2. The area (or the whole screen). No notification here: it would still be on screen when
@@ -683,8 +717,9 @@ except Exception:
 
 # Interactive Rofi Screenshot & Record Menu (with toggle support)
 show_menu() {
-    # While recording, the same key stops it straight away (no menu that would end up in the video)
-    if pgrep -x wf-recorder &>/dev/null || pgrep -x wl-screenrec &>/dev/null; then
+    # While recording (or starting one), the same key stops it straight away (no menu that would
+    # end up in the video)
+    if recording_active; then
         toggle_recording
     fi
     # The capture bar; this rofi list only when GTK layer-shell is missing
