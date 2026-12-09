@@ -627,8 +627,19 @@ print(f'{mon_target} {mic_target} {sink_name}')
         # tried once; the one that records is remembered.
         local VA_OK="$HOME/.cache/akim-dotfiles/recorder-vaapi" try drv dma ok=""
         local VA_BASE=(-c h264_vaapi -d /dev/dri/renderD128 -F "scale_vaapi=format=nv12:out_range=full")
-        local tries=()
-        if [ -e /dev/dri/renderD128 ]; then
+        local tries=() d cpu_known=1
+        # "cpu" remembered: none of the ways worked here, so don't test them again before every
+        # recording (that was seconds of waiting). Tested again after a week, or once a video
+        # driver is installed (a dri folder newer than the note).
+        if [ "$(cat "$VA_OK" 2>/dev/null)" = cpu ] && [ -z "$(find "$VA_OK" -mtime +6 2>/dev/null)" ]; then
+            for d in /usr/lib/*/dri /usr/lib/dri; do
+                [ -d "$d" ] && [ "$d" -nt "$VA_OK" ] && cpu_known=""
+            done
+        else
+            cpu_known=""
+        fi
+        [ -n "$cpu_known" ] && echo "[$(date)] VA-API didn't work here before: CPU straight away" >> /tmp/screenrec.log
+        if [ -e /dev/dri/renderD128 ] && [ -z "$cpu_known" ]; then
             [ -s "$VA_OK" ] && tries+=("$(cat "$VA_OK")")
             # (ls fails if any of the paths is missing, so look for any output instead)
             [ -n "$(ls /usr/lib/*/dri/i965_drv_video.so /usr/lib/dri/i965_drv_video.so 2>/dev/null)" ] &&
@@ -650,8 +661,14 @@ print(f'{mon_target} {mic_target} {sink_name}')
             else
                 LIBVA_DRIVER_NAME="$drv" wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${VIDEO_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
             fi
-            sleep 1.5
-            if pgrep -x wf-recorder >/dev/null; then
+            # A way that doesn't work ends within a moment: move on as soon as it does (the one
+            # that works is recording from the start, so its 1.5 s check costs nothing)
+            local rec_pid=$! n=0
+            while [ "$n" -lt 15 ] && kill -0 "$rec_pid" 2>/dev/null; do
+                sleep 0.1
+                n=$((n + 1))
+            done
+            if kill -0 "$rec_pid" 2>/dev/null; then
                 ok=1
                 mkdir -p "${VA_OK%/*}" && echo "$try" > "$VA_OK"
                 echo "[$(date)] encoding on the graphics chip (VA-API, driver $drv, $dma)" >> /tmp/screenrec.log
@@ -662,7 +679,7 @@ print(f'{mon_target} {mic_target} {sink_name}')
         # On the CPU: a fast x264 preset (bigger file, a fraction of the work of the default one)
         local CPU_ARGS=(-c libx264 -p preset=superfast -p crf=23)
         if [ -z "$ok" ]; then
-            [ ${#tries[@]} -gt 0 ] && rm -f "$VA_OK"
+            [ ${#tries[@]} -gt 0 ] && mkdir -p "${VA_OK%/*}" && echo cpu > "$VA_OK"
             wf-recorder "${GEOM_ARGS[@]}" -f "$REC_FILE" "${CPU_ARGS[@]}" "${AUDIO_ARGS[@]}" >>/tmp/screenrec.log 2>&1 &
             echo "[$(date)] encoding on the CPU (x264 superfast)" >> /tmp/screenrec.log
         fi
