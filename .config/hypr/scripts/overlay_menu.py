@@ -704,6 +704,8 @@ class Overlay(Gtk.Window):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "shortcuts"
+    if mode == "screenshot":                  # now the capture bar (capture.py), via screenshot.sh
+        os.execvp("bash", ["bash", str(SCRIPTS / "screenshot.sh")])
     if mode not in ("shortcuts", "clipboard", "screenshot", "power", "bartheme", "audio", "screens"):
         print(__doc__, file=sys.stderr)
         return 2

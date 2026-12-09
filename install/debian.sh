@@ -304,6 +304,12 @@ for v in /sys/class/drm/card*/device/vendor; do
     esac
 done
 
+# Capture bar extras, each on its own so a missing one can't stop the rest: hyprpicker keeps the
+# screen still while you choose an area, tesseract reads text for "Copy text"
+for p in hyprpicker tesseract-ocr; do
+    sudo apt-get install -y "$p" 2>/dev/null || echo "    (optional $p not available, skipped)"
+done
+
 # mpvpaper: video wallpapers (not packaged in Debian; GIFs work without it)
 if ! command -v mpvpaper &>/dev/null; then
     echo "    Building mpvpaper (video wallpapers)..."

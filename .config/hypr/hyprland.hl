@@ -250,7 +250,7 @@ bind = $mainMod SHIFT, W, exec, python3 ~/.config/hypr/scripts/netmenu.py wifi
 bind = $mainMod SHIFT, B, exec, python3 ~/.config/hypr/scripts/netmenu.py bt
 bind = , Print, exec, ~/.config/hypr/scripts/screenshot.sh
 bind = $mainMod, Print, exec, ~/.config/hypr/scripts/screenshot.sh full
-bind = $mainMod, P, exec, python3 ~/.config/hypr/scripts/overlay_menu.py screenshot
+bind = $mainMod, P, exec, ~/.config/hypr/scripts/screenshot.sh
 bind = $mainMod SHIFT, P, exec, ~/.config/hypr/scripts/screenshot.sh region
 bind = $mainMod ALT, P, exec, ~/.config/hypr/scripts/screenshot.sh full
 bind = $mainMod CTRL, P, exec, ~/.config/hypr/scripts/screenshot.sh swappy
@@ -454,6 +454,16 @@ windowrule {
 }
 
 windowrule {
+    name = capture-pin
+    match:class = ^(capture-pin)$
+    float = true
+    pin = true
+    no_shadow = true
+    border_size = 0
+    move = (monitor_w-window_w-40) (monitor_h-window_h-40)
+}
+
+windowrule {
     name = record-border-overlay
     match:class = (?i)^(record-border)$
     match:title = (?i)^(record-border)$
@@ -470,7 +480,19 @@ layerrule = blur on, match:namespace quickpanel
 layerrule = ignore_alpha 0.3, match:namespace quickpanel
 layerrule = blur on, match:namespace snmenu
 layerrule = ignore_alpha 0.4, match:namespace snmenu
+# Capture bar, countdown and the card after a shot (capture.py)
+layerrule = blur on, match:namespace capture-bar
+layerrule = ignore_alpha 0.2, match:namespace capture-bar
+layerrule = animation slide, match:namespace capture-bar
+layerrule = blur on, match:namespace capture-preview
+layerrule = ignore_alpha 0.2, match:namespace capture-preview
+layerrule = animation slide, match:namespace capture-preview
+layerrule = blur on, match:namespace capture-count
+layerrule = ignore_alpha 0.2, match:namespace capture-count
+layerrule = animation fade, match:namespace capture-count
+
 # Menus (Super + G / V / P) and the wallpaper picker: blur behind, fade in
+
 layerrule = blur on, match:namespace overlay-menu
 layerrule = ignore_alpha 0.2, match:namespace overlay-menu
 layerrule = animation fade, match:namespace overlay-menu

@@ -68,10 +68,12 @@ check_packages() {
     local pkg why missing=() reasons=()
     while IFS='|' read -r pkg why; do
         dpkg -s "$pkg" 2>/dev/null | grep -q '^Status: install ok installed' && continue
+        # not in this system's repositories: skip it (one unknown name would fail the whole install)
+        apt-cache policy "$pkg" 2>/dev/null | grep -q 'Candidate: [^(]' || continue
         missing+=("$pkg"); reasons+=("$why")
     done < <(printf '%s\n' \
         "libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it" \
-        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"; va_driver)
+        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"         "hyprpicker|the screen stays still while you choose an area to capture (and the colour picker)"         "tesseract-ocr|Copy text in the capture bar reads the words in a picture with it"; va_driver)
     [ ${#missing[@]} -gt 0 ] || return 0
     warn "Missing package(s):"
     for i in "${!missing[@]}"; do say "  ${missing[$i]}: ${reasons[$i]}"; done

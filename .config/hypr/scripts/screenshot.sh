@@ -18,7 +18,7 @@ DIR="${XDG_SCREENSHOTS_DIR:-$PICTURES_DIR/Screenshots}"
 VID_DIR="$VIDEOS_DIR/Recordings"
 mkdir -p "$DIR" "$VID_DIR"
 
-TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+TIMESTAMP=$(date +%Y-%m-%d_%H-%M-%S)
 FILE="$DIR/screenshot-${TIMESTAMP}.png"
 REC_FILE="$VID_DIR/recording-${TIMESTAMP}.mp4"
 LOOPBACK_FILE="/tmp/wf_loopback_module.id"
@@ -27,17 +27,110 @@ MIC_VOL_FILE="/tmp/akimrec_mic_volume"
 # Slurp appearance: Dark dim outside, crisp white border, 100% transparent inside
 SLURP_ARGS=(-d -b "#00000055" -c "#ffffff" -s "#00000000" -w 2)
 
-# Notify and copy helper
+CAPTURE_PY="$HOME/.config/hypr/scripts/capture.py"
+CAPTURE_DELAY="${CAPTURE_DELAY:-0}"
+case "$CAPTURE_DELAY" in ''|*[!0-9]*) CAPTURE_DELAY=0 ;; esac
+
+has_layer_shell() {
+    python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null
+}
+
+# The card of the last shot is closed first, so it is never in the next one
+close_preview() {
+    local f="${XDG_RUNTIME_DIR:-/tmp}/capture-preview.pid"
+    [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    return 0
+}
+
+# Frozen screen while an area is chosen: menus, tooltips and a video wallpaper are caught as they
+# were. hyprpicker shows a still picture of every screen; grim then captures that picture. Not with
+# a delay (then things are meant to move).
+FREEZE_PID=""
+freeze_screen() {
+    [ "$CAPTURE_DELAY" -gt 0 ] && return 0
+    command -v hyprpicker &>/dev/null || return 0
+    hyprpicker -r -z >/dev/null 2>&1 &
+    FREEZE_PID=$!
+    sleep 0.2
+}
+unfreeze_screen() {
+    [ -n "$FREEZE_PID" ] && kill "$FREEZE_PID" 2>/dev/null
+    FREEZE_PID=""
+    return 0
+}
+trap unfreeze_screen EXIT
+
+# The delay chosen in the capture bar: a ring counts down (gone before the shot); 1 = cancelled
+wait_delay() {
+    local n="${2:-$CAPTURE_DELAY}"
+    [ "$n" -gt 0 ] 2>/dev/null || return 0
+    if has_layer_shell; then
+        python3 "$CAPTURE_PY" countdown "$n" "${1:-Esc cancels}" || return 1
+        sleep 0.25
+    else
+        sleep "$n"
+    fi
+}
+
+# "brave-browser" -> part of the file name, for shots of one window
+app_name() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\+/-/g; s/^-//; s/-$//' | cut -c1-30
+}
+name_file_for() {
+    local app
+    app=$(app_name "$1")
+    [ -n "$app" ] && FILE="$DIR/screenshot-${app}-${TIMESTAMP}.png"
+    return 0
+}
+
+# Copy, then the preview card (Edit, Pin, Folder, Text, Delete); a notification without layer-shell
 post_capture() {
     local target_file="$1"
     local label="${2:-Screenshot}"
+    [ -s "$target_file" ] || return 0
     if command -v wl-copy &>/dev/null; then
         wl-copy < "$target_file"
     fi
-    if command -v notify-send &>/dev/null; then
+    if has_layer_shell; then
+        setsid -f python3 "$CAPTURE_PY" preview "$target_file" "$label" >/dev/null 2>&1
+    elif command -v notify-send &>/dev/null; then
         notify-send -e -a "Screenshot" -u low -t 2500 -h string:x-canonical-private-synchronous:screenshot \
             -i "$target_file" "$label" "Saved to $(basename "$target_file") and copied to clipboard"
     fi
+}
+
+# Words in a picture -> clipboard (tesseract; English, plus French/German/... when installed)
+ocr_file() {
+    local img="$1" langs="eng" l text
+    if ! command -v tesseract &>/dev/null; then
+        notify-send -a "Copy text" "Copy text needs tesseract" "sudo apt install tesseract-ocr (akim-update offers it)" -u normal
+        return 1
+    fi
+    for l in fra deu spa ita por; do
+        tesseract --list-langs 2>/dev/null | grep -qx "$l" && langs="$langs+$l"
+    done
+    text=$(tesseract "$img" - -l "$langs" 2>/dev/null | sed -e 's/[[:space:]]*$//' | sed -e '/./,$!d' | sed -e ':a' -e '/^\n*$/{$d;N;ba' -e '}')
+    if [ -z "${text//[[:space:]]/}" ]; then
+        notify-send -e -a "Copy text" -u low -t 2500 -h string:x-canonical-private-synchronous:screenshot "No text found"
+        return 0
+    fi
+    printf '%s' "$text" | wl-copy
+    local short="${text:0:140}"
+    short=${short//&/&amp;}; short=${short//</&lt;}; short=${short//>/&gt;}
+    notify-send -e -a "Copy text" -u low -t 3500 -h string:x-canonical-private-synchronous:screenshot \
+        "Text copied" "$short"
+}
+
+capture_text() {
+    freeze_screen
+    local geom tmp
+    geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    wait_delay || exit 0
+    tmp=$(mktemp --suffix=.png)
+    grim -g "$geom" "$tmp"
+    unfreeze_screen
+    ocr_file "$tmp"
+    rm -f "$tmp"
 }
 
 # Capture active window geometry
@@ -59,18 +152,22 @@ except Exception:
 
 # 1. Selection (Region)
 capture_region() {
-    sleep 0.2
+    sleep 0.1
+    freeze_screen
     local geom
     geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    wait_delay || exit 0
     grim -g "$geom" "$FILE"
-    post_capture "$FILE" "Region Screenshot"
+    unfreeze_screen
+    post_capture "$FILE" "Area"
 }
 
 # 2. Entire Screen (Full)
 capture_full() {
     sleep 0.35
+    wait_delay || exit 0
     grim "$FILE"
-    post_capture "$FILE" "Fullscreen Screenshot"
+    post_capture "$FILE" "Screen"
 }
 
 # 3. Active Window
@@ -84,8 +181,10 @@ capture_window() {
     fi
 
     if [ -n "$geom" ]; then
+        name_file_for "$(hyprctl activewindow -j 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("class",""))' 2>/dev/null)"
+        wait_delay || exit 0
         grim -g "$geom" "$FILE"
-        post_capture "$FILE" "Active Window Screenshot"
+        post_capture "$FILE" "Window"
     else
         capture_region
     fi
@@ -93,7 +192,8 @@ capture_window() {
 
 # 4. Select a Window (Interactive click)
 capture_select_window() {
-    sleep 0.2
+    sleep 0.1
+    freeze_screen
     local geom
     if command -v hyprctl &>/dev/null; then
         geom=$(hyprctl clients -j | python3 -c "
@@ -108,23 +208,39 @@ except Exception:
     else
         geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
     fi
+    name_file_for "$(hyprctl clients -j 2>/dev/null | GEOM="$geom" python3 -c '
+import json, os, sys
+g = os.environ["GEOM"]
+for c in json.load(sys.stdin):
+    a, z = c["at"], c["size"]
+    if "%d,%d %dx%d" % (a[0], a[1], z[0], z[1]) == g:
+        print(c.get("class", "")); break
+' 2>/dev/null)"
+    wait_delay || exit 0
     grim -g "$geom" "$FILE"
-    post_capture "$FILE" "Window Screenshot"
+    unfreeze_screen
+    post_capture "$FILE" "Window"
 }
 
 # 5. Region + Draw / Annotate (Swappy Editor)
 capture_swappy() {
-    sleep 0.2
+    sleep 0.1
+    freeze_screen
     local geom
     geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    wait_delay || exit 0
     if command -v swappy &>/dev/null; then
-        grim -g "$geom" - | env GTK_THEME=Adwaita:dark swappy -f - -o "$FILE" 2>/dev/null || grim -g "$geom" - | swappy -f - -o "$FILE"
+        grim -g "$geom" "$FILE.tmp.png"
+        unfreeze_screen
+        env GTK_THEME=Adwaita:dark swappy -f "$FILE.tmp.png" -o "$FILE" 2>/dev/null || swappy -f "$FILE.tmp.png" -o "$FILE"
+        rm -f "$FILE.tmp.png"
         if [ -f "$FILE" ]; then
-            post_capture "$FILE" "Annotated Screenshot"
+            post_capture "$FILE" "Drawing"
         fi
     else
         grim -g "$geom" "$FILE"
-        post_capture "$FILE" "Region Screenshot"
+        unfreeze_screen
+        post_capture "$FILE" "Area"
         if command -v notify-send &>/dev/null; then
             notify-send -e -a "Screenshot" "Tip" "Install swappy to draw arrows/text on screenshots: sudo apt install swappy" -u low
         fi
@@ -155,6 +271,7 @@ cleanup_loopback() {
 }
 
 toggle_recording() {
+    local REC_TARGET="${1:-ask}"          # area / screen from the capture bar; ask = choose with slurp
     # If already running, STOP recording, filter noise, and clean up
     if pgrep -x wf-recorder &>/dev/null || pgrep -x wl-screenrec &>/dev/null; then
         pkill -INT -x wf-recorder 2>/dev/null || true
@@ -212,9 +329,17 @@ toggle_recording() {
     local opt_both="󰓃󰍬 Both (System Audio + Microphone)"
     local opt_none="󰝟  No Audio (Muted Video)"
 
-    local audio_choice key
-    # Pill bar overlay (remembers the last choice); the Rofi list when GTK layer-shell is missing
-    if python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null; then
+    local audio_choice="" key=""
+    # The sound chosen in the capture bar; otherwise the pill bar (remembers the last choice), or
+    # the Rofi list when GTK layer-shell is missing
+    case "${CAPTURE_SOUND:-}" in
+        sys)  audio_choice="$opt_sys" ;;
+        both) audio_choice="$opt_both" ;;
+        none) audio_choice="$opt_none" ;;
+    esac
+    if [ -n "$audio_choice" ]; then
+        :
+    elif has_layer_shell; then
         key=$(python3 "$HOME/.config/hypr/scripts/overlay_menu.py" audio 2>/dev/null | tail -1)
         case "$key" in
             sys)  audio_choice="$opt_sys" ;;
@@ -420,14 +545,17 @@ print(f'{mon_target} {mic_target} {sink_name}')
     echo "${audio_choice}|${REC_FILE}" > "$REC_META"
     echo "[$(date)] Starting record: Choice='$audio_choice', Target='$AUDIO_TARGET', File='$REC_FILE', Mic='$MIC_NAME', Sink='$SINK_NAME', Mon='$MON_NAME'" >> /tmp/screenrec.log
 
-    # 2. Select region or ESC for fullscreen
-    if command -v notify-send &>/dev/null; then
-        notify-send -e -a "Screen Recorder" -u low -t 3000 -h string:x-canonical-private-synchronous:screenrec \
-            "Select the area to record" "Drag a box, or press Esc for the whole screen"
-    fi
-
+    # 2. The area (or the whole screen). No notification here: it would still be on screen when
+    #    the recording starts.
     local geom=""
-    geom=$(slurp -d -b "#00000055" -c "#ff3366" -s "#00000000" -w 2 || true)
+    if [ "$REC_TARGET" != "screen" ]; then
+        geom=$(slurp -d -b "#00000055" -c "#ff3366" -s "#00000000" -w 2 || true)
+        if [ "$REC_TARGET" = "area" ] && [ -z "$geom" ]; then
+            cleanup_loopback
+            rm -f "$REC_META"
+            exit 0
+        fi
+    fi
 
     # 3. If region selected, launch persistent red border overlay
     if [ -n "$geom" ]; then
@@ -440,6 +568,17 @@ print(f'{mon_target} {mic_target} {sink_name}')
         local gh=${dim#*x}
 
         python3 "$HOME/.config/hypr/scripts/record-border.py" "$gx" "$gy" "$gw" "$gh" >/dev/null 2>&1 &
+    fi
+
+    # 3b. A countdown before the whole screen is recorded (it's how you know it starts; the area has
+    #     its frame and timer instead). It is gone before the first frame.
+    local lead="$CAPTURE_DELAY"
+    [ -z "$geom" ] && [ "$lead" -lt 3 ] && lead=3
+    if ! wait_delay "Recording starts · Print or Super + Shift + R stops it" "$lead"; then
+        pkill -f "record-border.py" 2>/dev/null || true
+        cleanup_loopback
+        rm -f "$REC_META"
+        exit 0
     fi
 
     # 4. Start recording process. wf-recorder encodes on the graphics chip (VA-API) when it can,
@@ -501,10 +640,6 @@ print(f'{mon_target} {mic_target} {sink_name}')
         fi
     fi
 
-    if command -v notify-send &>/dev/null; then
-        notify-send -e -a "Screen Recorder" -u low -t 3000 -h string:x-canonical-private-synchronous:screenrec -i media-record \
-            "Recording" "Stop with Super + Shift + R, or Super + P → Stop recording"
-    fi
 }
 
 # 7. Color Picker (Hyprpicker with Python/PIL fallback)
@@ -548,9 +683,13 @@ except Exception:
 
 # Interactive Rofi Screenshot & Record Menu (with toggle support)
 show_menu() {
-    # The overlay tiles (same as Super + P); this rofi list only when GTK layer-shell is missing
-    if python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null; then
-        exec python3 "$HOME/.config/hypr/scripts/overlay_menu.py" screenshot
+    # While recording, the same key stops it straight away (no menu that would end up in the video)
+    if pgrep -x wf-recorder &>/dev/null || pgrep -x wl-screenrec &>/dev/null; then
+        toggle_recording
+    fi
+    # The capture bar; this rofi list only when GTK layer-shell is missing
+    if has_layer_shell; then
+        exec python3 "$CAPTURE_PY" bar
     fi
 
     # If menu is already open, toggle it off!
@@ -604,18 +743,36 @@ case "$MODE" in
         show_menu
         ;;
     region|area|selection)
+        close_preview
         capture_region
         ;;
+    text|ocr)
+        close_preview
+        capture_text
+        ;;
+    text-file)
+        ocr_file "${2:-}"
+        ;;
+    record-area)
+        toggle_recording area
+        ;;
+    record-screen)
+        toggle_recording screen
+        ;;
     full|screen)
+        close_preview
         capture_full
         ;;
     window)
+        close_preview
         capture_window
         ;;
     window-select|select-window)
+        close_preview
         capture_select_window
         ;;
     swappy|edit|draw)
+        close_preview
         capture_swappy
         ;;
     record|toggle-record|recording)
@@ -625,7 +782,7 @@ case "$MODE" in
         pick_color
         ;;
     *)
-        echo "Usage: $0 [menu|region|full|window|window-select|swappy|record|color]" >&2
+        echo "Usage: $0 [menu|region|full|window|window-select|swappy|text|record|record-area|record-screen|color]" >&2
         exit 1
         ;;
 esac
