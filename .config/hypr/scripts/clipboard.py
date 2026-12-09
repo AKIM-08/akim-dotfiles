@@ -12,17 +12,37 @@ the right.
 History from cliphist; pinned items are kept apart (~/.local/share/akim-dotfiles/clip-pins), so
 they stay when the history is cleared. Copy times come from clip-store.sh. Colours follow the
 wallpaper.
+
+It stays loaded in the background after the first use (about 40 MB), so Super + V shows and hides
+it at once: a second launch only signals the running one (SIGUSR1).
 """
+
+import os
+import signal
+import sys
+from pathlib import Path
+
+
+def _signal_running():
+    """Show / hide the running clipboard, before the slow GTK imports. True when there is one."""
+    try:
+        pid = int((Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "clipboard-daemon.pid").read_text().strip())
+        if b"clipboard.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
+            os.kill(pid, signal.SIGUSR1)
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+if __name__ == "__main__" and "--daemon" not in sys.argv and _signal_running():
+    sys.exit(0)
 
 import hashlib
 import json
-import os
-import signal
 import subprocess
-import sys
 import threading
 import time
-from pathlib import Path
 
 import gi
 gi.require_version("Gdk", "3.0")
@@ -43,6 +63,7 @@ THUMBS = RUN / "cliphist-thumbs"
 PINS = HOME / ".local" / "share" / "akim-dotfiles" / "clip-pins"
 TIMES = HOME / ".cache" / "akim-dotfiles" / "clip-times"
 PID_FILE = RUN / "overlay-menu.pid"          # shared with the other overlay menus: one at a time
+DAEMON_PID = RUN / "clipboard-daemon.pid"   # the clipboard that stays loaded
 NERD = '"JetBrainsMono Nerd Font"'
 FILTERS = [("all", "All"), ("image", "Images"), ("text", "Text"), ("link", "Links"), ("pin", "Pinned")]
 COMMANDS = ("sudo ", "apt ", "git ", "cd ", "ls ", "cat ", "grep ", "tail ", "python3 ", "bash ", "sh ",
@@ -204,13 +225,11 @@ class Item:
         return hashlib.sha1(self.content()).hexdigest()[:16]
 
 
-def read_history():
-    try:
-        raw = subprocess.run(["cliphist", "list"], capture_output=True, timeout=5).stdout
-    except FileNotFoundError:
-        return [], "cliphist is not installed (sudo apt install cliphist)"
-    except (subprocess.TimeoutExpired, OSError) as e:
-        return [], f"Could not read the clipboard: {e}"
+def read_history(raw):
+    if raw is None:
+        if not any(os.access(os.path.join(d, "cliphist"), os.X_OK) for d in os.environ.get("PATH", "").split(":")):
+            return [], "cliphist is not installed (sudo apt install cliphist)"
+        return [], "Could not read the clipboard"
     times = read_times()
     items = []
     for line in raw.split(b"\n"):
@@ -259,7 +278,7 @@ class Clipboard(Gtk.Window):
         self.filter = "all"
         back = Gtk.EventBox()
         cls(back, "backdrop")
-        back.connect("button-press-event", lambda *_: (Gtk.main_quit(), True)[1])
+        back.connect("button-press-event", lambda *_: (self.close_panel(), True)[1])
         holder = Gtk.EventBox()
         holder.connect("button-press-event", lambda *_: True)
         holder.set_halign(Gtk.Align.CENTER)
@@ -292,7 +311,7 @@ class Clipboard(Gtk.Window):
         self.listbox.set_header_func(self.header)
         self.listbox.connect("row-selected", lambda _l, r: self.show(r))
         self.listbox.connect("row-activated", lambda _l, r: self.copy(r.item))
-        scroll = Gtk.ScrolledWindow()
+        scroll = self.scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(self.listbox)
         side.pack_start(scroll, True, True, 0)
@@ -348,22 +367,72 @@ class Clipboard(Gtk.Window):
         self.connect("destroy", Gtk.main_quit)
         # a Stack only switches to a page that is visible: show its pages before the first item is shown
         self.stack.show_all()
+        self.sig = None
+        self.open = False
+
+    # ------------------------------------------------------------------ show / hide
+    def open_panel(self):
+        """Show it with the history as it is now, on All with an empty search."""
+        claim_pid()
+        self.open = True
+        self.entry.set_text("")
         self.load()
+        self.filter = None
         self.set_filter("all")
+        rows = self.rows()
+        if rows:
+            self.listbox.select_row(rows[0])
+        self.show_all()
+        self.show(self.listbox.get_selected_row())   # also hides the buttons that don't apply
+        self.scroll.get_vadjustment().set_value(0)
+        self.present()
+        self.entry.grab_focus()
+
+    def close_panel(self):
+        self.hide()
+        self.open = False
+        release_pid()
+
+    def toggle(self):
+        if self.open:
+            self.close_panel()
+        else:
+            self.open_panel()
+        return True
 
     # ------------------------------------------------------------------ data
-    def load(self):
+    def load(self, force=False):
+        try:
+            raw = subprocess.run(["cliphist", "list"], capture_output=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            raw = None
+        pins = sorted(p.name for p in PINS.glob("*.json")) if PINS.exists() else []
+        sig = hashlib.sha1((raw or b"-") + "\n".join(pins).encode()).hexdigest()
+        if sig == self.sig and not force:
+            for r in self.listbox.get_children():        # nothing new: only the "N min" labels move on
+                if r.ago is not None:
+                    r.ago.set_text(ago(r.item.ts))
+            self.listbox.invalidate_headers()
+            return
+        self.sig = sig
         for r in self.listbox.get_children():
             self.listbox.remove(r)
-        history, error = read_history()
+        history, error = read_history(raw)
         self.error = error
-        self.thumbs = {}
-        for item in read_pins() + history:
-            self.listbox.add(self.row(item))
-        self.listbox.show_all()
-        imgs = [r for r in self.listbox.get_children() if r.item.kind == "image"][:40]
+        items = read_pins() + history
+        self.add_rows(items[:60], 40)
+        if len(items) > 60:                              # the rest once it is on screen
+            GLib.idle_add(self.add_rows, items[60:], 0)
+
+    def add_rows(self, items, thumbs):
+        rows = [self.row(item) for item in items]
+        for r in rows:
+            self.listbox.add(r)
+            r.show_all()
+        imgs = [r for r in rows if r.item.kind == "image"][:thumbs]
         if imgs:
             threading.Thread(target=self.load_thumbs, args=(imgs,), daemon=True).start()
+        return False
 
     def row(self, item):
         row = Gtk.ListBoxRow()
@@ -381,10 +450,12 @@ class Clipboard(Gtk.Window):
         box.pack_start(badge, False, False, 0)
         t = lab(title, "t", *(["mono"] if item.kind == "command" else []), ellipsize=True)
         box.pack_start(t, True, True, 0)
+        row.ago = None
         if item.pinned:
             box.pack_end(lab("\U000f0403", "pinmark"), False, False, 0)
         else:
-            box.pack_end(lab(ago(item.ts), "ago"), False, False, 0)
+            row.ago = lab(ago(item.ts), "ago")
+            box.pack_end(row.ago, False, False, 0)
         row.add(box)
         return row
 
@@ -517,13 +588,13 @@ class Clipboard(Gtk.Window):
     def copy(self, it, then=None):
         if not it:
             return
+        self.close_panel()
         try:
             data = it.content()
             p = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE, start_new_session=True)
             p.communicate(data, timeout=5)
         except (OSError, subprocess.SubprocessError):
             pass
-        Gtk.main_quit()
         if then:
             subprocess.Popen(["sh", "-c", then], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -549,11 +620,11 @@ class Clipboard(Gtk.Window):
                 target = "https://" + target
             subprocess.Popen(["xdg-open", target], start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            Gtk.main_quit()
+            self.close_panel()
         elif key == "ocr":
             subprocess.Popen(["bash", str(SCRIPTS / "screenshot.sh"), "text-file", it.image_file()],
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            Gtk.main_quit()
+            self.close_panel()
         elif key == "delete":
             self.delete(it)
 
@@ -572,7 +643,8 @@ class Clipboard(Gtk.Window):
             except (OSError, subprocess.SubprocessError):
                 return
         keep = self.filter
-        self.load()
+        self.load(force=True)
+        self.filter = None
         self.set_filter(keep)
 
     def delete(self, it):
@@ -593,7 +665,7 @@ class Clipboard(Gtk.Window):
     def on_key(self, _w, e):
         k, ctrl = e.keyval, bool(e.state & Gdk.ModifierType.CONTROL_MASK)
         if k == Gdk.KEY_Escape:
-            Gtk.main_quit()
+            self.close_panel()
         elif k in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
             keys = [f[0] for f in FILTERS]
             step = -1 if k == Gdk.KEY_ISO_Left_Tab else 1
@@ -613,29 +685,51 @@ class Clipboard(Gtk.Window):
         return True
 
 
-def main():
-    # the same shortcut again closes it (one overlay menu at a time)
-    if PID_FILE.exists():
-        try:
-            os.kill(int(PID_FILE.read_text().strip()), signal.SIGTERM)
-            PID_FILE.unlink(missing_ok=True)
-            return 0
-        except (OSError, ValueError):
-            PID_FILE.unlink(missing_ok=True)
+def claim_pid():
+    """Be the open overlay menu: close another one first (one at a time)."""
+    try:
+        other = int(PID_FILE.read_text().strip())
+        if other != os.getpid():
+            os.kill(other, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
     PID_FILE.write_text(str(os.getpid()))
+
+
+def release_pid():
+    try:
+        if PID_FILE.read_text().strip() == str(os.getpid()):
+            PID_FILE.unlink()
+    except OSError:
+        pass
+
+
+def main():
+    # here only when no clipboard is running yet (see _signal_running): become the one that stays
+    DAEMON_PID.write_text(str(os.getpid()))
+    win = None
     try:
         css()
         win = Clipboard()
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
-        win.show_all()
-        win.refilter()
-        win.show(win.listbox.get_selected_row())    # the first item, now that every page can show
-        win.entry.grab_focus()
+
+        def on_term():
+            # another overlay menu asks the open clipboard to close: hide it. Otherwise quit.
+            if win.open:
+                win.close_panel()
+                return True
+            Gtk.main_quit()
+            return False
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, on_term)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (Gtk.main_quit(), False)[1])
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, win.toggle)
+        if "--daemon" not in sys.argv:
+            win.open_panel()
         Gtk.main()
     finally:
+        release_pid()
         try:
-            if PID_FILE.read_text().strip() == str(os.getpid()):
-                PID_FILE.unlink()
+            if DAEMON_PID.read_text().strip() == str(os.getpid()):
+                DAEMON_PID.unlink()
         except OSError:
             pass
     return 0

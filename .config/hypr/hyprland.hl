@@ -15,6 +15,7 @@ exec-once = sh -c 'sleep 30 && python3 ~/.config/hypr/scripts/idle.py start'   #
 exec-once = python3 ~/.config/hypr/scripts/cursors.py restore
 exec-once = wl-paste --type text --watch ~/.config/hypr/scripts/clip-store.sh
 exec-once = wl-paste --type image --watch ~/.config/hypr/scripts/clip-store.sh
+exec-once = sh -c "sleep 6; python3 ~/.config/hypr/scripts/clipboard.py --daemon"   # Super + V opens at once
 exec-once = ~/.config/hypr/scripts/battery-hibernate-watch.sh
 exec-once = ~/.config/hypr/scripts/sync-app-icons.sh
 exec-once = udiskie --tray --notify

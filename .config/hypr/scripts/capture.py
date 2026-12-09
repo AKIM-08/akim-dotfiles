@@ -5,7 +5,7 @@
                                    area, window, screen, draw, copy text, colour | record area,
                                    record screen | delay, sound | Capture
     capture.py countdown N [TEXT]  a ring counting down N seconds; exits 1 when Esc cancels
-    capture.py preview FILE [LABEL]  the card after a shot: Edit, Pin, Folder, Text, Delete
+    capture.py preview FILE [LABEL]  the card after a shot: Edit, Pin, Folder, Text, Delete, × closes
     capture.py pin FILE            the shot in a small floating window above everything
 
 Colours follow the wallpaper (pywal). The bar remembers the last mode, delay and sound in
@@ -119,6 +119,9 @@ def css():
     .act.main {{ background: {a}; }}
     .act.main label {{ color: {k}; }}
     .act.danger:hover {{ background: rgba(229,72,77,.35); }}
+    .x {{ border-radius: 99px; min-width: 24px; min-height: 24px; padding: 0; background: {rgba(f, .08)}; }}
+    .x:hover {{ background: {rgba(f, .2)}; }}
+    .x label {{ font-family: {NERD}; font-size: 13px; }}
     progressbar trough {{ min-height: 3px; border-radius: 99px; background: {rgba(f, .12)}; border: none; }}
     progressbar progress {{ min-height: 3px; border-radius: 99px; background: {a}; border: none; }}
     """
@@ -443,6 +446,13 @@ class Preview(Gtk.Window):
         meta = Gtk.Box(spacing=6)
         meta.pack_start(lab(f"{label}{' · ' + size if size else ''}", "meta", xalign=0), True, True, 4)
         meta.pack_start(lab("Copied", "meta", "dim"), False, False, 4)
+        x = Gtk.Button()
+        x.set_can_focus(False)
+        x.set_tooltip_text("Close (the file stays)")
+        x.add(lab("󰅖", "ic"))
+        cls(x, "x")
+        x.connect("clicked", lambda *_: self.act("close"))
+        meta.pack_start(x, False, False, 0)
         card.pack_start(meta, False, False, 0)
         acts = Gtk.Box(spacing=5, homogeneous=True)
         for key, icon, name, extra in (("edit", "\U000f03eb", "Edit", "main"), ("pin", "\U000f0403", "Pin", ""),
