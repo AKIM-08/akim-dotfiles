@@ -81,7 +81,7 @@ def css():
     button {{ background: none; background-image: none; border: none; box-shadow: none; }}
     .panel {{ background: {rgba(b, .88)}; border: 1px solid {rgba(f, .14)}; border-radius: 24px; }}
     .side {{ padding: 16px 10px 12px 16px; border-right: 1px solid {rgba(f, .10)}; }}
-    .view {{ padding: 18px; }}
+    .viewer {{ padding: 18px; }}
     entry {{ background: {rgba(f, .08)}; border: none; box-shadow: none; border-radius: 12px; padding: 7px 12px;
              caret-color: {a}; font-size: 14px; min-height: 22px; }}
     entry selection {{ background: {rgba(a, .45)}; }}
@@ -301,7 +301,7 @@ class Clipboard(Gtk.Window):
 
         # right: the chosen item, its details and actions
         view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        cls(view, "view")
+        cls(view, "viewer")          # not "view": GTK themes paint that class grey
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(90)
@@ -346,6 +346,8 @@ class Clipboard(Gtk.Window):
         self.add(back)
         self.connect("key-press-event", self.on_key)
         self.connect("destroy", Gtk.main_quit)
+        # a Stack only switches to a page that is visible: show its pages before the first item is shown
+        self.stack.show_all()
         self.load()
         self.set_filter("all")
 
@@ -627,6 +629,7 @@ def main():
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
         win.show_all()
         win.refilter()
+        win.show(win.listbox.get_selected_row())    # the first item, now that every page can show
         win.entry.grab_focus()
         Gtk.main()
     finally:
