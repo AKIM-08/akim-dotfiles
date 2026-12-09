@@ -259,6 +259,15 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
     if changed scripts/livewall.py; then
         python3 "$HOME/.config/hypr/scripts/livewall.py" restore >/dev/null 2>&1   # running player gets the new code
     fi
+    if changed scripts/clip-store.sh; then
+        # the clipboard watchers started at login get the new store script (copy times, no passwords)
+        pkill -f "wl-paste --type (text|image) --watch" 2>/dev/null
+        chmod +x "$HOME/.config/hypr/scripts/clip-store.sh"
+        for t in text image; do
+            setsid -f wl-paste --type "$t" --watch "$HOME/.config/hypr/scripts/clip-store.sh" >/dev/null 2>&1
+        done
+        restarted+=("clipboard")
+    fi
     if changed scripts/idle.py; then
         python3 "$HOME/.config/hypr/scripts/idle.py" start >/dev/null 2>&1
         restarted+=("idle times")

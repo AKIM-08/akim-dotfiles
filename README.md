@@ -117,7 +117,7 @@ Puts back the configuration you had before the first install (the oldest backup 
 | `Super + Shift + T` | Bar style |
 | `Super + Shift + D` | Screens: extend, same picture or only one (HDMI, USB-C) |
 | `Super + G` | Shortcut list |
-| `Super + V` | Clipboard history |
+| `Super + V` | Clipboard: list and a large preview; filters, pins, paste into the window (Ctrl + Enter); password-manager copies are never kept |
 | `Print` or `Super + P` | Capture bar: area, window, screen, draw, copy text (OCR), colour, record; delay and sound. The same key stops a recording |
 | `Super + Shift + P` / `Super + Alt + P` | Screenshot of a region / the whole screen |
 | `Super + Shift + R` | Record the screen |
