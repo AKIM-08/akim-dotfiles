@@ -119,9 +119,10 @@ def css():
     .act.main {{ background: {a}; }}
     .act.main label {{ color: {k}; }}
     .act.danger:hover {{ background: rgba(229,72,77,.35); }}
-    .x {{ border-radius: 99px; min-width: 24px; min-height: 24px; padding: 0; background: {rgba(f, .08)}; }}
-    .x:hover {{ background: {rgba(f, .2)}; }}
-    .x label {{ font-family: {NERD}; font-size: 13px; }}
+    .x {{ border-radius: 99px; min-width: 30px; min-height: 30px; padding: 0; background: rgba(0,0,0,.62);
+           border: 1px solid rgba(255,255,255,.25); }}
+    .x:hover {{ background: rgba(229,72,77,.9); }}
+    .x label {{ font-family: {NERD}; font-size: 16px; color: #ffffff; }}
     progressbar trough {{ min-height: 3px; border-radius: 99px; background: {rgba(f, .12)}; border: none; }}
     progressbar progress {{ min-height: 3px; border-radius: 99px; background: {a}; border: none; }}
     """
@@ -442,17 +443,24 @@ class Preview(Gtk.Window):
         open_img.add(img)
         open_img.set_tooltip_text("Open")
         open_img.connect("button-press-event", lambda *_: self.act("open"))
-        card.pack_start(open_img, False, False, 0)
-        meta = Gtk.Box(spacing=6)
-        meta.pack_start(lab(f"{label}{' · ' + size if size else ''}", "meta", xalign=0), True, True, 4)
-        meta.pack_start(lab("Copied", "meta", "dim"), False, False, 4)
+        # × in the top right corner, on the picture
         x = Gtk.Button()
         x.set_can_focus(False)
         x.set_tooltip_text("Close (the file stays)")
-        x.add(lab("󰅖", "ic"))
+        x.add(lab("\U000f0156", "ic"))
         cls(x, "x")
+        x.set_halign(Gtk.Align.END)
+        x.set_valign(Gtk.Align.START)
+        x.set_margin_top(6)
+        x.set_margin_end(6)
         x.connect("clicked", lambda *_: self.act("close"))
-        meta.pack_start(x, False, False, 0)
+        pic = Gtk.Overlay()
+        pic.add(open_img)
+        pic.add_overlay(x)
+        card.pack_start(pic, False, False, 0)
+        meta = Gtk.Box(spacing=6)
+        meta.pack_start(lab(f"{label}{' · ' + size if size else ''}", "meta", xalign=0), True, True, 4)
+        meta.pack_start(lab("Copied", "meta", "dim"), False, False, 4)
         card.pack_start(meta, False, False, 0)
         acts = Gtk.Box(spacing=5, homogeneous=True)
         for key, icon, name, extra in (("edit", "\U000f03eb", "Edit", "main"), ("pin", "\U000f0403", "Pin", ""),

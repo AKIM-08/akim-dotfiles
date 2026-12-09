@@ -604,10 +604,10 @@ print(f'{mon_target} {mic_target} {sink_name}')
         python3 "$HOME/.config/hypr/scripts/record-border.py" "$gx" "$gy" "$gw" "$gh" >/dev/null 2>&1 &
     fi
 
-    # 3b. A countdown before the whole screen is recorded (it's how you know it starts; the area has
-    #     its frame and timer instead). It is gone before the first frame.
+    # 3b. The delay chosen in the capture bar (none: it starts at once, once the bar has gone).
+    #     The countdown is gone before the first frame.
     local lead="$CAPTURE_DELAY"
-    [ -z "$geom" ] && [ "$lead" -lt 3 ] && lead=3
+    [ "$lead" -gt 0 ] 2>/dev/null || sleep 0.3
     if ! wait_delay "Recording starts · Print or Super + Shift + R stops it" "$lead"; then
         pkill -f "record-border.py" 2>/dev/null || true
         cleanup_loopback
