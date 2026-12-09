@@ -1877,12 +1877,16 @@ class Settings(Gtk.Window):
 
 
 def main():
-    # Toggle: a second launch closes the open window
+    # settings.py --find TEXT opens Settings on what matches TEXT (the command palette uses it)
+    find = sys.argv[sys.argv.index("--find") + 1] if "--find" in sys.argv[:-1] else ""
+    # Toggle: a second launch closes the open window (with --find it opens again on the match)
     if PID_FILE.exists():
         try:
             os.kill(int(PID_FILE.read_text(encoding="utf-8", errors="replace").strip()), 15)
             PID_FILE.unlink(missing_ok=True)
-            return
+            if not find:
+                return
+            time.sleep(0.3)
         except (OSError, ValueError):
             PID_FILE.unlink(missing_ok=True)
     PID_FILE.write_text(str(os.getpid()))
@@ -1890,6 +1894,9 @@ def main():
     try:
         win = Settings()
         win.show_all()
+        if find:
+            win.search.set_text(find)
+            win.search.set_position(-1)
         Gtk.main()
     finally:
         if win is not None and win.capturing:      # never leave Hyprland in the capture submap

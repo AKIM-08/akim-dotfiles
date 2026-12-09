@@ -18,6 +18,7 @@ and in any language.
 | **8 bar styles** | Default, Line, Zen, Experimental, Capsule, Powerline, Dock (hides until you touch the screen edge) and Island (an iOS-style dynamic island at the top). Any edge, three sizes, adjustable gap. |
 | **Settings app** (`Super + H`) | Bar, wallpaper transition, lock screen, menus, terminal prompt, display, night light, Wi-Fi, Bluetooth, sound, power, mouse, language and keyboard, default apps, and every keyboard shortcut (rebindable). |
 | **Quick panel** (`Super + N`) | Live music card, Wi-Fi, Bluetooth, mute, mic, do-not-disturb, night light, caffeine, dark mode, screenshot, volume and brightness sliders. |
+| **Command palette** (`Super + Space`) | One search for apps, every setting, actions (lock, dark mode, Wi-Fi, screenshot...), shortcuts, files, sums (`12*7`), emoji (`:heart`) and commands (`> htop`). The things you use most come first. |
 | **Launcher** (`Super + Q`) | Apps and files in one window; `Tab` switches between them, `Ctrl + Enter` opens a folder. |
 | **Lock screen** | Four designs (Classic, Clock, Card, Minimal), picked in Settings. |
 | **Power menu** (`Super + Esc`) | Radial or cards, asks again before shutdown, reboot and log out. |
@@ -103,6 +104,7 @@ Puts back the configuration you had before the first install (the oldest backup 
 | Keys | Action |
 |---|---|
 | `Super + Return` | Terminal (kitty) |
+| `Super + Space` | Command palette: search apps, settings, actions, files, sums, emoji |
 | `Super + Q` | Launcher (apps and files) |
 | `Super + F` | Files (Nautilus) |
 | `Super + B` | Web browser |
