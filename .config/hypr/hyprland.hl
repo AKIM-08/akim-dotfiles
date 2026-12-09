@@ -20,6 +20,7 @@ exec-once = ~/.config/hypr/scripts/sync-app-icons.sh
 exec-once = udiskie --tray --notify
 exec-once = nice -n 19 ~/.config/hypr/scripts/apply-pywal-theme.sh --precache
 exec-once = ~/.config/hypr/scripts/nightlight.sh restore
+exec-once = ~/.config/hypr/scripts/theme-mode.sh watch   # dark at night: Settings -> Wallpaper
 exec-once = python3 ~/.config/hypr/scripts/desktop-extras.py
 exec-once = nice -n 19 python3 ~/.config/hypr/scripts/apply-papirus-color.py
 # Wallpaper transition maps for new wallpapers (uses the character model if wallfx-setup.sh was run)

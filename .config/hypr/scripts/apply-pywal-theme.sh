@@ -33,6 +33,11 @@ LIGHT_THRESHOLD=0.60
 # light or dark for wallpaper $1: the user's choice, or the picture's brightness in auto mode
 theme_mode() {
     local choice
+    # "Dark from sunset to sunrise" (theme-mode.sh schedule on): dark at night, whatever the choice
+    if [ "$(tr -d '[:space:]' 2>/dev/null < "$HOME/.config/hypr/theme-schedule")" = on ] &&
+        python3 "$SCRIPT_DIR/suntimes.py" night 2>/dev/null; then
+        echo dark; return
+    fi
     choice=$(tr -d '[:space:]' 2>/dev/null < "$MODE_FILE")
     case "$choice" in light|dark) echo "$choice"; return ;; esac
     python3 -I - "$1" "$LIGHT_THRESHOLD" <<'PY' 2>/dev/null || echo dark

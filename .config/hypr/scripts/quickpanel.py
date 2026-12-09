@@ -157,7 +157,7 @@ def read_state() -> dict:
     st["night"] = night if night.isdigit() else ""
     st["caffeine"] = (HOME / ".cache" / "caffeine_active").exists()
     theme = run(["bash", str(SCRIPTS / "theme-mode.sh"), "status"]).split()
-    st["theme"] = theme if len(theme) == 2 else ["auto", "dark"]
+    st["theme"] = theme[:2] if len(theme) >= 2 else ["auto", "dark"]
 
     # Battery
     st["battery"] = None

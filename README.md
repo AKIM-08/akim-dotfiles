@@ -12,7 +12,7 @@ and in any language.
 
 | | |
 |---|---|
-| **Theme from the wallpaper** | pywal16 palettes, cached per wallpaper so switching is instant. Light or dark: *Auto* gives bright wallpapers a light desktop, or keep it always light / always dark (Settings → Wallpaper, `Super + Shift + L`). Applied live to Waybar, kitty (and everything open in it), Rofi, SwayNC, GTK 3/4, Qt, hyprlock, Hyprland borders, btop, cava, Papirus folder icons and Discord (pywal-discord). |
+| **Theme from the wallpaper** | pywal16 palettes, cached per wallpaper so switching is instant. Light or dark: *Auto* gives bright wallpapers a light desktop, or keep it always light / always dark, and optionally dark from sunset to sunrise (times from your timezone) (Settings → Wallpaper, `Super + Shift + L`). Applied live to Waybar, kitty (and everything open in it), Rofi, SwayNC, GTK 3/4, Qt, hyprlock, Hyprland borders, btop, cava, Papirus folder icons and Discord (pywal-discord). |
 | **Animated wallpapers** | GIFs and videos (MP4, WebM) in the wallpapers folder play behind your windows, full-screen ones included. The colors come from a still frame. On battery they pause (or show the still frame, or keep playing: Settings → Wallpaper). Videos need mpvpaper, built by the installer or from Settings. |
 | **Wallpaper transitions** | *Outline*: characters are drawn first, then the scene fills in around them (optional AI model, see below). *Classic*: awww wipes and waves. |
 | **8 bar styles** | Default, Line, Zen, Experimental, Capsule, Powerline, Dock (hides until you touch the screen edge) and Island (an iOS-style dynamic island at the top). Any edge, three sizes, adjustable gap. |

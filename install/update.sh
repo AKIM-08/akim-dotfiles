@@ -268,6 +268,12 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         done
         restarted+=("clipboard")
     fi
+    if changed scripts/theme-mode.sh || changed scripts/suntimes.py; then
+        # start the sunset / sunrise watcher now instead of at the next login (it exits if the
+        # schedule is off, and only one runs at a time)
+        chmod +x "$HOME/.config/hypr/scripts/theme-mode.sh"
+        setsid -f "$HOME/.config/hypr/scripts/theme-mode.sh" watch >/dev/null 2>&1
+    fi
     if changed scripts/idle.py; then
         python3 "$HOME/.config/hypr/scripts/idle.py" start >/dev/null 2>&1
         restarted+=("idle times")

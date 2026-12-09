@@ -987,16 +987,26 @@ class Settings(Gtk.Window):
         except OSError:
             picker_style = "carousel"
         try:
-            theme_choice, theme_now = subprocess.run(["bash", str(SCRIPTS / "theme-mode.sh"), "status"],
-                                                     capture_output=True, text=True, timeout=3).stdout.split()
+            st = subprocess.run(["bash", str(SCRIPTS / "theme-mode.sh"), "status"],
+                                capture_output=True, text=True, timeout=3).stdout.split()
+            theme_choice, theme_now = st[0], st[1]
+            theme_sched = len(st) > 2 and st[2] == "on"
+        except (IndexError, OSError, subprocess.SubprocessError):
+            theme_choice, theme_now, theme_sched = "auto", "dark", False
+        try:
+            sun_rise, sun_set = subprocess.run(["python3", str(SCRIPTS / "suntimes.py"), "times"],
+                                               capture_output=True, text=True, timeout=3).stdout.split()
         except (ValueError, OSError, subprocess.SubprocessError):
-            theme_choice, theme_now = "auto", "dark"
+            sun_rise, sun_set = "sunrise", "sunset"
         return [
             section("Light or dark"),
             group(
                 row("Theme", f"Auto: bright wallpapers give a light desktop, the others a dark one (now {theme_now}) · Super + Shift + L switches",
                     segmented([("auto", "Auto"), ("light", "Light"), ("dark", "Dark")], theme_choice,
                               lambda v: spawn(["bash", str(SCRIPTS / "theme-mode.sh"), v]))),
+                row("Dark at night", f"Dark from sunset to sunrise ({sun_set} to {sun_rise} today, from your timezone), the choice above during the day",
+                    switch(theme_sched, lambda on: spawn(["bash", str(SCRIPTS / "theme-mode.sh"), "schedule",
+                                                          "on" if on else "off"]))),
             ),
             section("Wallpaper"),
             group(
