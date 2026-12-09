@@ -23,6 +23,7 @@ exec-once = nice -n 19 ~/.config/hypr/scripts/apply-pywal-theme.sh --precache
 exec-once = ~/.config/hypr/scripts/nightlight.sh restore
 exec-once = ~/.config/hypr/scripts/theme-mode.sh watch   # dark at night: Settings -> Wallpaper
 exec-once = python3 ~/.config/hypr/scripts/desktop-extras.py
+exec-once = sh -c "sleep 3; python3 ~/.config/hypr/scripts/welcome.py --first"   # the welcome tour, once
 exec-once = nice -n 19 python3 ~/.config/hypr/scripts/apply-papirus-color.py
 # Wallpaper transition maps for new wallpapers (uses the character model if wallfx-setup.sh was run)
 exec-once = sh -c 'py=$HOME/.local/share/wallfx/venv/bin/python; [ -x "$py" ] || py=python3; nice -n 19 "$py" ~/.config/hypr/scripts/wallfx/wallfx-map.py precache'
@@ -498,6 +499,9 @@ layerrule = animation fade, match:namespace capture-count
 layerrule = blur on, match:namespace overlay-menu
 layerrule = ignore_alpha 0.2, match:namespace overlay-menu
 layerrule = animation fade, match:namespace overlay-menu
+layerrule = blur on, match:namespace welcome-tour
+layerrule = ignore_alpha 0.5, match:namespace welcome-tour
+layerrule = animation fade, match:namespace welcome-tour
 layerrule = blur on, match:namespace wallpicker
 layerrule = ignore_alpha 0.2, match:namespace wallpicker
 layerrule = animation fade, match:namespace wallpicker

@@ -18,6 +18,8 @@ and in any language.
 | **8 bar styles** | Default, Line, Zen, Experimental, Capsule, Powerline, Dock (hides until you touch the screen edge) and Island (an iOS-style dynamic island at the top). Any edge, three sizes, adjustable gap. |
 | **Settings app** (`Super + H`) | Bar, wallpaper transition, lock screen, menus, terminal prompt, display, night light, Wi-Fi, Bluetooth, sound, power, mouse, language and keyboard, default apps, and every keyboard shortcut (rebindable). |
 | **Quick panel** (`Super + N`) | Live music card, Wi-Fi, Bluetooth, mute, mic, do-not-disturb, night light, caffeine, dark mode, screenshot, volume and brightness sliders. |
+| **Welcome tour** | At the first login: wallpaper, light or dark, bar style and five shortcuts to try, every choice applied as you click. Settings → About → Show the tour again. |
+| **Updates in Settings** | Settings → About lists what changed on GitHub and updates in one click (your settings are kept), and counts the system package updates. |
 | **Command palette** (`Super + Space`) | One search for apps, every setting, actions (lock, dark mode, Wi-Fi, screenshot...), shortcuts, files, sums (`12*7`), emoji (`:heart`) and commands (`> htop`). The things you use most come first. |
 | **Launcher** (`Super + Q`) | Apps and files in one window; `Tab` switches between them, `Ctrl + Enter` opens a folder. |
 | **Lock screen** | Four designs (Classic, Clock, Card, Minimal), picked in Settings. |

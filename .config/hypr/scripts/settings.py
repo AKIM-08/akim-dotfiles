@@ -11,6 +11,7 @@ is identical; changes apply immediately. Colors follow the pywal palette, live.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -788,8 +789,8 @@ class Settings(Gtk.Window):
              "tabs": [("Apps", self.page_apps, "Only installed apps are listed. Terminal: Super + Return, file manager: Super + F.", "")]},
             {"id": "shortcuts", "icon": "\U000f030c", "name": "Shortcuts", "sub": "Keyboard shortcuts", "keywords": "keys keybinds hotkeys",
              "tabs": [("Shortcuts", self.page_shortcuts, "Click Change, then press the new keys. Your changes are kept in user-binds.hl; Reset puts a shortcut back. If keys stop working while recording, Ctrl + Alt + Esc restores them.", "")]},
-            {"id": "about", "icon": "\U000f02fd", "name": "About", "sub": "This system", "keywords": "system info version",
-             "tabs": [("About", self.page_about, "Versions and uptime; fastfetch shows more.", "")]},
+            {"id": "about", "icon": "\U000f02fd", "name": "About", "sub": "This system", "keywords": "system info version update updates upgrade new akim-update tour welcome",
+             "tabs": [("About", self.page_about, "Updates, versions and uptime. Update opens a terminal, in case it needs your password; your settings are kept.", "update upgrade tour")]},
         ]
 
     # -------------------------------------------------------------- Appearance
@@ -1873,7 +1874,79 @@ class Settings(Gtk.Window):
         if up:
             rows.append(row("Uptime", up))
         rows.append(row("More details", "", button("fastfetch", lambda: spawn(["kitty", "--hold", "fastfetch"]))))
-        return [group(*rows)]
+        tour = row("Welcome tour", "Wallpaper, light or dark, bar and five shortcuts, in about a minute",
+                   button("Show the tour again", lambda: spawn(["python3", str(SCRIPTS / "welcome.py")])))
+        return [section("Updates"), self.updates_group(), section("This computer"), group(*rows, tour)]
+
+    def updates_group(self):
+        """The dotfiles (akim-update --check: what changed on GitHub) and the system packages."""
+        upd = HOME / ".local" / "bin" / "akim-update"
+        dot_status = label("Checking GitHub…", "dim", "small", wrap=True)
+        news = label("", "small", wrap=True)
+        news.set_no_show_all(True)
+        dot_btn = button("Update", lambda: spawn(["kitty", "--hold", "sh", "-c",
+                                                  f"{shlex.quote(str(upd))}; echo; echo 'Done: you can close this window.'"]))
+        dot_btn.set_no_show_all(True)
+        again = button("Check again", lambda: check())
+        controls = Gtk.Box(spacing=8)
+        controls.pack_start(again, False, False, 0)
+        controls.pack_start(dot_btn, False, False, 0)
+        dot_row = row("Dotfiles", "", controls)
+        text_box = dot_row.get_children()[0]
+        text_box.pack_start(dot_status, False, False, 0)
+        text_box.pack_start(news, False, False, 0)
+
+        def friendly(subject):
+            """feat(clipboard): opens at once -> Clipboard: Opens at once"""
+            m = re.match(r"^\w+(?:\(([^)]+)\))?!?:\s*(.+)$", subject)
+            if not m:
+                return subject
+            scope, text = m.group(1), m.group(2)
+            text = text[:1].upper() + text[1:]
+            return f"{scope.capitalize()}: {text}" if scope else text
+
+        def got(out):
+            out = re.sub(r"\x1b\[[0-9;]*m", "", out or "")
+            changes = [friendly(m.group(1).strip()) for m in re.finditer(r"^\s*·\s*(.+)$", out, re.M)]
+            if not upd.exists():
+                dot_status.set_text("akim-update isn't installed: run install.sh from the dotfiles folder")
+            elif "already up to date" in out:
+                dot_status.set_text("Up to date")
+            elif changes:
+                n = re.search(r"(\d+) new change", out)
+                count = int(n.group(1)) if n else len(changes)
+                dot_status.set_text(f"{count} new change{'s' if count > 1 else ''} on GitHub. Updating keeps your settings.")
+                more = f"\n…and {count - len(changes)} more" if count > len(changes) else ""
+                news.set_text("\n".join(f"•  {c}" for c in changes) + more)
+                news.show()
+                dot_btn.show()
+                return
+            else:
+                last = [line for line in out.splitlines() if line.strip()]
+                dot_status.set_text(last[-1].lstrip("x! ") if last else "Couldn't check (no internet?)")
+            news.hide()
+            dot_btn.hide()
+
+        def check():
+            dot_status.set_text("Checking GitHub…")
+            in_background(lambda: run(["bash", str(upd), "--check"], timeout=60) if upd.exists() else "", got)
+
+        pkg_status = label("Counting…", "dim", "small", wrap=True)
+        pkg_btn = button("Update", lambda: spawn(["kitty", "--hold", "bash", str(SCRIPTS / "system-update.sh")]))
+        pkg_btn.set_no_show_all(True)
+        pkg_row = row("System packages", "", pkg_btn)
+        pkg_row.get_children()[0].pack_start(pkg_status, False, False, 0)
+
+        def got_pkgs(out):
+            n = int(out) if (out or "").strip().isdigit() else 0
+            if n:
+                pkg_status.set_text(f"{n} package update{'s' if n > 1 else ''} (Debian, apps, drivers). It asks for your password.")
+                pkg_btn.show()
+            else:
+                pkg_status.set_text("Up to date (as of the last package list refresh)")
+        in_background(lambda: run(["bash", str(SCRIPTS / "check-updates.sh")], timeout=30), got_pkgs)
+        check()
+        return group(dot_row, pkg_row)
 
 
 def main():
