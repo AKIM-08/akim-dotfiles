@@ -548,6 +548,11 @@ except Exception:
 
 # Interactive Rofi Screenshot & Record Menu (with toggle support)
 show_menu() {
+    # The overlay tiles (same as Super + P); this rofi list only when GTK layer-shell is missing
+    if python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null; then
+        exec python3 "$HOME/.config/hypr/scripts/overlay_menu.py" screenshot
+    fi
+
     # If menu is already open, toggle it off!
     if pgrep -x rofi >/dev/null; then
         pkill -x rofi
