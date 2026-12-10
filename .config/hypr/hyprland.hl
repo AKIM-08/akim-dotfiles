@@ -260,7 +260,6 @@ bind = $mainMod ALT, P, exec, ~/.config/hypr/scripts/screenshot.sh full
 bind = $mainMod CTRL, P, exec, ~/.config/hypr/scripts/screenshot.sh swappy
 bind = $mainMod SHIFT, R, exec, ~/.config/hypr/scripts/screenshot.sh record
 bind = $mainMod, escape, exec, ~/.config/hypr/scripts/snmenu-toggle.sh
-bind = $mainMod SHIFT, escape, exec, python3 ~/.config/hypr/scripts/sysmon.py   # system monitor
 bind = $mainMod, X, exec, gnome-characters || flatpak run org.gnome.Characters
 bind = $mainMod, J, layoutmsg, togglesplit
 
@@ -371,7 +370,7 @@ bindrt = ALT, ALT_L, exec, ~/.config/hypr/scripts/overview.sh overview-release
 # Screens menu: extend / same picture / only one (HDMI, USB-C)
 bind = $mainMod SHIFT, D, exec, python3 ~/.config/hypr/scripts/overlay_menu.py screens
 bind = $mainMod SHIFT, SPACE, centerwindow
-bind = $mainMod, T, exec, ~/.config/hypr/scripts/toggle-float-center.sh
+bind = $mainMod, T, exec, python3 ~/.config/hypr/scripts/sysmon.py   # system monitor (Super + Tab floats)
 bind = $mainMod, D, exec, discord --enable-features=WebRTCPipeWireCapturer
 bind = $mainMod SHIFT, F, fullscreen
 bind = $mainMod, N, exec, python3 ~/.config/hypr/scripts/quickpanel.py
@@ -508,7 +507,6 @@ layerrule = animation fade, match:namespace sysmon
 layerrule = blur on, match:namespace sysmon-side
 layerrule = ignore_alpha 0.5, match:namespace sysmon-side
 layerrule = animation slide, match:namespace sysmon-side
-layerrule = animation fade, match:namespace sysmon-full
 layerrule = ignore_alpha 0.5, match:namespace welcome-tour
 layerrule = animation fade, match:namespace welcome-tour
 layerrule = blur on, match:namespace wallpicker

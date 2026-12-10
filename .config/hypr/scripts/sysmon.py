@@ -2,13 +2,12 @@
 """sysmon.py - the system monitor: live graphs for CPU, memory, network, disk, battery and graphics,
 and the programs using the most. Three views:
 
-    sysmon.py              the view used last (Super + Shift + Esc)
+    sysmon.py              the view used last (Super + T)
     sysmon.py panel        a panel in the middle: every graph and the top programs
     sysmon.py side         a column on the right; windows make room and stay usable (Waybar CPU click)
-    sysmon.py full         full screen, big dials
     sysmon.py --daemon     start hidden (at login): history is kept from then on
 
-In the panel: 1 2 3 switch view, Tab Overview / Processes, Esc closes. Graphs show the last minute,
+1 2 switch view, in the panel Tab Overview / Processes, Esc closes. Graphs show the last minute,
 5 minutes or hour. "End" asks again, then closes that program (your own programs only).
 
 It stays loaded after the first use (a few MB, one small read of /proc a second), so it opens at
@@ -24,7 +23,7 @@ from pathlib import Path
 RUN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
 DAEMON_PID = RUN / "sysmon-daemon.pid"
 REQUEST = RUN / "sysmon-request"
-VIEWS = ("panel", "side", "full")
+VIEWS = ("panel", "side")
 
 
 def _signal_running():
@@ -45,7 +44,6 @@ if __name__ == "__main__" and "--daemon" not in sys.argv and _signal_running():
     sys.exit(0)
 
 import json          # noqa: E402
-import math          # noqa: E402
 import re            # noqa: E402
 import time          # noqa: E402
 from collections import deque   # noqa: E402
@@ -63,6 +61,11 @@ except (ImportError, ValueError):
 
 HOME = Path.home()
 VIEW_FILE = HOME / ".cache" / "akim-dotfiles" / "sysmon-view"
+LOG = HOME / ".cache" / "akim-dotfiles" / "sysmon.log"
+
+
+class View:
+    """The widgets of one view (its window is made once and then shown / hidden)."""
 NERD = '"JetBrainsMono Nerd Font"'
 HZ = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
@@ -346,7 +349,6 @@ def css_text():
     * {{ font-family: "Inter", {NERD}, sans-serif; color: {f}; outline-style: none; text-shadow: none; }}
     window {{ background: transparent; }}
     .backdrop {{ background: rgba(0,0,0,.30); }}
-    .fullbg {{ background: {rgba(b, .96)}; }}
     button {{ background: none; background-image: none; border: none; box-shadow: none; }}
     .panel {{ background: {rgba(b, .90)}; border: 1px solid {rgba(f, .13)}; border-radius: 24px; padding: 18px; }}
     .card {{ background: {rgba(f, .05)}; border-radius: 16px; padding: 12px 14px; }}
@@ -355,7 +357,6 @@ def css_text():
     .cardname {{ font-size: 13px; color: {rgba(f, .72)}; }}
     .big {{ font-size: 24px; font-weight: 700; }}
     .mid {{ font-size: 17px; font-weight: 700; }}
-    .huge {{ font-size: 40px; font-weight: 800; }}
     .seg {{ border-radius: 10px; padding: 6px 12px; background: {rgba(f, .08)}; font-size: 13px; }}
     .seg:hover {{ background: {rgba(f, .14)}; }}
     .seg.on {{ background: {a}; }}
@@ -498,33 +499,6 @@ class Spark(Gtk.DrawingArea):
         return False
 
 
-class Dial(Gtk.DrawingArea):
-    def __init__(self, mon, size=210):
-        super().__init__()
-        self.mon, self.value, self.key = mon, 0.0, "cpu"
-        self.set_size_request(size, size)
-        self.connect("draw", self.on_draw)
-
-    def on_draw(self, w, cr):
-        a = w.get_allocation()
-        s = min(a.width, a.height)
-        cx, cy, rad = a.width / 2, a.height / 2, s / 2 - 12
-        start, sweep = math.radians(135), math.radians(270)
-        fr, fg, fb = hex_rgb(self.mon.colors["fg"])
-        cr.set_line_width(15)
-        cr.set_line_cap(1)
-        cr.set_source_rgba(fr, fg, fb, 0.09)
-        cr.arc(cx, cy, rad, start, start + sweep)
-        cr.stroke()
-        v = max(0.0, min(100.0, self.value))
-        if v > 0.5:
-            r, g, b = hex_rgb(series_color(self.key, self.mon.colors["accent"]))
-            cr.set_source_rgba(r, g, b, 1)
-            cr.arc(cx, cy, rad, start, start + sweep * v / 100)
-            cr.stroke()
-        return False
-
-
 # ------------------------------------------------------------------------------ the window
 class Monitor:
     def __init__(self):
@@ -540,6 +514,8 @@ class Monitor:
         self.css.load_from_data(css_text().encode())
         self.colors_mtime = self.wal_mtime()
         self.sure = None                       # the program whose End was clicked once
+        self.built = {}                        # view -> (its window, its widgets), made once
+        self.v = None
         GLib.timeout_add(1000, self.tick)
 
     # -------------------------------------------------------------- data
@@ -551,6 +527,19 @@ class Monitor:
             return 0
 
     def tick(self):
+        try:
+            self.tick_once()
+        except Exception:                      # noqa: BLE001 - keep going, but say what happened
+            import traceback
+            try:
+                LOG.parent.mkdir(parents=True, exist_ok=True)
+                with open(LOG, "a", encoding="utf-8") as f:
+                    f.write(time.strftime("%F %T ") + traceback.format_exc() + "\n")
+            except OSError:
+                pass
+        return True
+
+    def tick_once(self):
         self.s.sample()
         if self.win is not None:
             self.s.sample_procs()
@@ -560,7 +549,6 @@ class Monitor:
                 self.colors = wal()
                 self.css.load_from_data(css_text().encode())
             self.refresh()
-        return True
 
     # -------------------------------------------------------------- show / hide
     def request(self, view=""):
@@ -577,7 +565,7 @@ class Monitor:
 
     def open(self, view):
         if self.win is not None:
-            self.win.destroy()
+            self.win.hide()
         self.view = view
         try:
             VIEW_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -585,16 +573,25 @@ class Monitor:
         except OSError:
             pass
         self.s.sample_procs()
-        self.sort_btns = {}
-        self.win = {"panel": self.build_panel, "side": self.build_side, "full": self.build_full}[view]()
-        self.win.connect("key-press-event", self.on_key)
-        self.win.show_all()
-        self.refresh()                          # after show_all: it hides the unused rows
+        if view not in self.built:
+            self.v = View()
+            self.v.sort_btns = {}
+            win = {"panel": self.build_panel, "side": self.build_side}[view]()
+            win.connect("key-press-event", self.on_key)
+            win.connect("delete-event", lambda *_: (self.close(), True)[1])
+            win.show_all()
+            self.built[view] = (win, self.v)
+        win, self.v = self.built[view]
+        self.win = win
+        self.sync_controls()
+        win.show()
+        win.present()
+        self.refresh()                          # after showing: it hides the unused rows
         self.after_show()
 
     def close(self):
         if self.win is not None:
-            self.win.destroy()
+            self.win.hide()
         self.win = None
         self.sure = None
         self.s.prev_proc = {}
@@ -631,13 +628,13 @@ class Monitor:
     def header(self, title, extra=None):
         h = Gtk.Box(spacing=10)
         h.pack_start(lab(title, "title"), False, False, 0)
-        self.l_up = lab("", "dim")
-        h.pack_start(self.l_up, False, False, 0)
+        self.v.l_up = lab("", "dim")
+        h.pack_start(self.v.l_up, False, False, 0)
         right = Gtk.Box(spacing=6)
         if extra is not None:
             right.pack_start(extra, False, False, 0)
         views = Gtk.Box(spacing=4)
-        for v, name in (("panel", "Panel"), ("side", "Side"), ("full", "Full screen")):
+        for v, name in (("panel", "Panel"), ("side", "Side")):
             b = btn(name, lambda v=v: self.open(v), "seg")
             cls(b, "on", on=v == self.view)
             views.pack_start(b, False, False, 0)
@@ -648,17 +645,24 @@ class Monitor:
 
     def range_buttons(self):
         box = Gtk.Box(spacing=4)
-        self.range_btns = {}
+        self.v.range_btns = {}
         for name, secs in RANGES:
             b = btn(name, lambda s=secs: self.set_range(s), "seg")
             cls(b, "on", on=secs == self.range_secs)
-            self.range_btns[secs] = b
+            self.v.range_btns[secs] = b
             box.pack_start(b, False, False, 0)
         return box
 
+    def sync_controls(self):
+        for s_, b in getattr(self.v, "range_btns", {}).items():
+            cls(b, "on", on=s_ == self.range_secs)
+        for k, bl in self.v.sort_btns.items():
+            for b in bl:
+                cls(b, "on", on=k == self.sort)
+
     def set_range(self, secs):
         self.range_secs = secs
-        for s, b in self.range_btns.items():
+        for s, b in self.v.range_btns.items():
             cls(b, "on", on=s == secs)
         self.redraw()
 
@@ -676,7 +680,7 @@ class Monitor:
         c.pack_start(g, False, False, 0)
         foot = lab("", "dim", ellipsize=True)
         c.pack_start(foot, False, False, 0)
-        self.graphs.append(g)
+        self.v.graphs.append(g)
         return c, sub, big, foot
 
     def build_panel(self):
@@ -685,7 +689,7 @@ class Monitor:
                               [GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
                                GtkLayerShell.Edge.RIGHT] if GtkLayerShell else [],
                               GtkLayerShell.KeyboardMode.EXCLUSIVE if GtkLayerShell else None)
-        self.graphs = []
+        self.v.graphs = []
         back = cls(Gtk.EventBox(), "backdrop")
         back.connect("button-press-event", lambda *_: (self.close(), True)[1])
         holder = Gtk.EventBox()
@@ -695,58 +699,58 @@ class Monitor:
         panel = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "panel")
         panel.set_size_request(min(1160, sw - 80), min(720, sh - 80))
         tabs = Gtk.Box(spacing=4)
-        self.tab_btns = {}
+        self.v.tab_btns = {}
         for t, name in (("overview", "Overview"), ("processes", "Processes")):
             b = btn(name, lambda t=t: self.set_tab(t), "seg")
-            self.tab_btns[t] = b
+            self.v.tab_btns[t] = b
             tabs.pack_start(b, False, False, 0)
         tabs.pack_start(Gtk.Box(), False, False, 6)
         tabs.pack_start(self.range_buttons(), False, False, 0)
         panel.pack_start(self.header("System", tabs), False, False, 0)
-        self.stack = Gtk.Stack()
-        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(120)
+        self.v.stack = Gtk.Stack()
+        self.v.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.v.stack.set_transition_duration(120)
 
         # overview: six cards, then the top programs
         ov = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-        self.c_cpu = self.card("CPU", ["cpu"], 86, 100)
-        self.cores_box = Gtk.Box(spacing=6, homogeneous=True)
-        self.c_cpu[0].pack_start(self.cores_box, False, False, 0)
-        self.core_bars = []
+        self.v.c_cpu = self.card("CPU", ["cpu"], 86, 100)
+        self.v.cores_box = Gtk.Box(spacing=6, homogeneous=True)
+        self.v.c_cpu[0].pack_start(self.v.cores_box, False, False, 0)
+        self.v.core_bars = []
         for _ in range(min(NCPU, 8)):
             pb = Gtk.LevelBar()
             pb.set_min_value(0)
             pb.set_max_value(100)
-            self.core_bars.append(pb)
-            self.cores_box.pack_start(pb, True, True, 0)
-        self.c_mem = self.card("Memory", ["mem"], 86, 100)
-        self.c_net = self.card("Network", ["down", "up"], 86)
-        self.c_disk = self.card("Disk", ["read", "write"], 56)
-        self.c_bat = self.card("Battery" if self.s.bat else "Power", ["watts"], 56)
-        self.c_gpu = self.card("Graphics" if self.s.rc6 else "Temperature", ["gpu"] if self.s.rc6 else ["temp"], 56, 100)
-        for i, c in enumerate((self.c_cpu, self.c_mem, self.c_net, self.c_disk, self.c_bat, self.c_gpu)):
+            self.v.core_bars.append(pb)
+            self.v.cores_box.pack_start(pb, True, True, 0)
+        self.v.c_mem = self.card("Memory", ["mem"], 86, 100)
+        self.v.c_net = self.card("Network", ["down", "up"], 86)
+        self.v.c_disk = self.card("Disk", ["read", "write"], 56)
+        self.v.c_bat = self.card("Battery" if self.s.bat else "Power", ["watts"], 56)
+        self.v.c_gpu = self.card("Graphics" if self.s.rc6 else "Temperature", ["gpu"] if self.s.rc6 else ["temp"], 56, 100)
+        for i, c in enumerate((self.v.c_cpu, self.v.c_mem, self.v.c_net, self.v.c_disk, self.v.c_bat, self.v.c_gpu)):
             grid.attach(c[0], i % 3, i // 3, 1, 1)
         ov.pack_start(grid, False, False, 0)
         procs_card = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4), "card")
         procs_card.pack_start(self.proc_header(), False, False, 0)
-        self.proc_rows = [self.proc_row(spark=True) for _ in range(6)]
-        for r in self.proc_rows:
+        self.v.proc_rows = [self.proc_row(spark=True) for _ in range(6)]
+        for r in self.v.proc_rows:
             procs_card.pack_start(r, False, False, 0)
         ov.pack_start(procs_card, True, True, 0)
-        self.stack.add_named(ov, "overview")
+        self.v.stack.add_named(ov, "overview")
 
         # processes: a longer list
         pv = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4), "card")
         pv.pack_start(self.proc_header(), False, False, 0)
-        self.proc_rows_all = [self.proc_row(spark=True) for _ in range(18)]
-        for r in self.proc_rows_all:
+        self.v.proc_rows_all = [self.proc_row(spark=True) for _ in range(18)]
+        for r in self.v.proc_rows_all:
             pv.pack_start(r, False, False, 0)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(pv)
-        self.stack.add_named(scroll, "processes")
-        panel.pack_start(self.stack, True, True, 0)
+        self.v.stack.add_named(scroll, "processes")
+        panel.pack_start(self.v.stack, True, True, 0)
         holder.add(panel)
         back.add(holder)
         w.add(back)
@@ -758,17 +762,17 @@ class Monitor:
         # TOP layer with an exclusive zone: windows make room for it and stay usable
         w = self.layer_window("sysmon-side", GtkLayerShell.Layer.TOP if GtkLayerShell else None, anchors,
                               GtkLayerShell.KeyboardMode.ON_DEMAND if GtkLayerShell else None, zone=400, margins=m)
-        self.graphs = []
+        self.v.graphs = []
         panel = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), "panel")
         panel.set_size_request(388, -1)
         h = Gtk.Box(spacing=8)
         h.pack_start(lab("System", "title"), False, False, 0)
-        self.l_up = lab("", "dim")
-        h.pack_start(self.l_up, False, False, 0)
+        self.v.l_up = lab("", "dim")
+        h.pack_start(self.v.l_up, False, False, 0)
         h.pack_end(btn(lab("\U000f0156", xalign=0.5), self.close, "x"), False, False, 0)
         h.pack_end(btn("Panel", lambda: self.open("panel"), "seg"), False, False, 0)
         panel.pack_start(h, False, False, 0)
-        self.side_rows = []
+        self.v.side_rows = []
         defs = [("CPU", ["cpu"], 100), ("Memory", ["mem"], 100), ("Network", ["down", "up"], None),
                 ("Disk", ["read", "write"], None)]
         defs.append(("Battery", ["watts"], None) if self.s.bat else ("Temperature", ["temp"], 100))
@@ -782,72 +786,17 @@ class Monitor:
             head.pack_end(val, False, False, 0)
             box.pack_start(head, False, False, 0)
             g = Graph(self, keys, 46, top=top, grid=False)
-            self.graphs.append(g)
+            self.v.graphs.append(g)
             box.pack_start(g, False, False, 0)
             panel.pack_start(box, False, False, 0)
-            self.side_rows.append((keys[0], sub, val))
+            self.v.side_rows.append((keys[0], sub, val))
         panel.pack_start(cls(Gtk.Box(), "sep"), False, False, 4)
         panel.pack_start(self.proc_header(compact=True), False, False, 0)
-        self.proc_rows = [self.proc_row(spark=False) for _ in range(8)]
-        for r in self.proc_rows:
+        self.v.proc_rows = [self.proc_row(spark=False) for _ in range(8)]
+        for r in self.v.proc_rows:
             panel.pack_start(r, False, False, 0)
-        panel.pack_end(lab("Esc closes · 1 2 3 switch view", "dim"), False, False, 0)
+        panel.pack_end(lab("Esc closes · 1 2 switch view", "dim"), False, False, 0)
         w.add(panel)
-        return w
-
-    def build_full(self):
-        w = self.layer_window("sysmon-full", GtkLayerShell.Layer.OVERLAY if GtkLayerShell else None,
-                              [GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
-                               GtkLayerShell.Edge.RIGHT] if GtkLayerShell else [],
-                              GtkLayerShell.KeyboardMode.EXCLUSIVE if GtkLayerShell else None)
-        self.graphs = []
-        sw, sh = self.screen_size()
-        bg = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24), "fullbg")
-        bg.set_border_width(40)
-        bg.pack_start(self.header("System", self.range_buttons()), False, False, 0)
-        dials = Gtk.Box(spacing=24, homogeneous=True)
-        size = max(150, min(230, (sw - 200) // 4 - 30, sh // 4))
-        self.dials = []
-        defs = [("cpu", "Processor"), ("mem", "Memory"), ("temp", "Temperature"),
-                ("bat" if self.s.bat else "gpu", "Battery" if self.s.bat else "Graphics")]
-        for key, name in defs:
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            ov = Gtk.Overlay()
-            d = Dial(self, size)
-            d.key = {"bat": "watts"}.get(key, key)
-            ov.add(d)
-            mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            mid.set_halign(Gtk.Align.CENTER)
-            mid.set_valign(Gtk.Align.CENTER)
-            v = lab("", "huge", xalign=0.5)
-            u = lab("", "dim", xalign=0.5)
-            mid.pack_start(v, False, False, 0)
-            mid.pack_start(u, False, False, 0)
-            ov.add_overlay(mid)
-            col.pack_start(ov, False, False, 0)
-            col.pack_start(lab(name, "mid", xalign=0.5), False, False, 0)
-            sub = lab("", "dim", xalign=0.5)
-            col.pack_start(sub, False, False, 0)
-            dials.pack_start(col, True, True, 0)
-            self.dials.append((key, d, v, u, sub))
-        bg.pack_start(dials, False, False, 0)
-        bottom = Gtk.Box(spacing=24)
-        gcard = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "card")
-        self.l_legend = lab("", "dim")
-        gcard.pack_start(self.l_legend, False, False, 0)
-        g = Graph(self, ["cpu", "mem"], 120, top=100, fill=False)
-        self.graphs.append(g)
-        gcard.pack_start(g, True, True, 0)
-        bottom.pack_start(gcard, True, True, 0)
-        pcard = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4), "card")
-        pcard.set_size_request(380, -1)
-        pcard.pack_start(self.proc_header(compact=True), False, False, 0)
-        self.proc_rows = [self.proc_row(spark=False) for _ in range(7)]
-        for r in self.proc_rows:
-            pcard.pack_start(r, False, False, 0)
-        bottom.pack_start(pcard, False, False, 0)
-        bg.pack_start(bottom, True, True, 0)
-        w.add(bg)
         return w
 
     # -------------------------------------------------------------- programs
@@ -858,7 +807,7 @@ class Monitor:
             b = btn(lab(name, xalign=1.0), lambda k=key: self.set_sort(k), "head")
             b.set_size_request(width, -1)
             cls(b, "on", on=key == self.sort)
-            self.sort_btns.setdefault(key, []).append(b)
+            self.v.sort_btns.setdefault(key, []).append(b)
             h.pack_start(b, False, False, 0)
         if not compact:
             h.pack_start(lab("", xalign=1.0), False, False, 28)
@@ -888,15 +837,15 @@ class Monitor:
 
     def set_sort(self, key):
         self.sort = key
-        for k, bl in self.sort_btns.items():
+        for k, bl in self.v.sort_btns.items():
             for b in bl:
                 cls(b, "on", on=k == key)
         self.refresh()
 
     def set_tab(self, tab):
         self.tab = tab
-        self.stack.set_visible_child_name(tab)
-        for t, b in self.tab_btns.items():
+        self.v.stack.set_visible_child_name(tab)
+        for t, b in self.v.tab_btns.items():
             cls(b, "on", on=t == tab)
 
     def end(self, row):
@@ -975,54 +924,32 @@ class Monitor:
         if self.win is None:
             return
         t = self.texts()
-        self.l_up.set_text(t["up"])
+        self.v.l_up.set_text(t["up"])
         if self.view == "panel":
-            for c, k in ((self.c_cpu, "cpu"), (self.c_mem, "mem"), (self.c_net, "net"), (self.c_disk, "disk"),
-                         (self.c_bat, "bat"), (self.c_gpu, "gpu")):
+            for c, k in ((self.v.c_cpu, "cpu"), (self.v.c_mem, "mem"), (self.v.c_net, "net"), (self.v.c_disk, "disk"),
+                         (self.v.c_bat, "bat"), (self.v.c_gpu, "gpu")):
                 c[1].set_text(t.get(k + "_sub", ""))
                 c[2].set_text(t.get(k, ""))
                 c[3].set_text(t.get(k + "_foot", ""))
-            self.c_cpu[3].set_text(t["cpu_sub"])
-            self.c_cpu[1].set_text("")
-            for bar, v in zip(self.core_bars, self.s.cores):
+            self.v.c_cpu[3].set_text(t["cpu_sub"])
+            self.v.c_cpu[1].set_text("")
+            for bar, v in zip(self.v.core_bars, self.s.cores):
                 bar.set_value(v)
-            self.fill_procs(self.proc_rows)
-            self.fill_procs(self.proc_rows_all)
+            self.fill_procs(self.v.proc_rows)
+            self.fill_procs(self.v.proc_rows_all)
         elif self.view == "side":
             vals = {"cpu": (t["cpu_sub"], t["cpu"]), "mem": (t["mem_sub"], t["mem"]), "down": (t["net_sub"], t["net"]),
                     "read": (t["disk_sub"], t["disk"]), "watts": (t["bat_foot"], t["bat"]),
                     "temp": ("", t["gpu"])}
-            for key, sub, val in self.side_rows:
+            for key, sub, val in self.v.side_rows:
                 a, b = vals.get(key, ("", ""))
                 sub.set_text(a)
                 val.set_text(b)
-            self.fill_procs(self.proc_rows)
-        else:
-            temp = self.latest("temp", 0)
-            for key, d, v, u, sub in self.dials:
-                if key == "cpu":
-                    d.value, vt, ut, st = self.latest("cpu"), f"{self.latest('cpu'):.0f}", "percent", t["cpu_sub"]
-                elif key == "mem":
-                    d.value, vt, ut, st = self.latest("mem"), f"{self.s.info['mem_used'] / 2**30:.1f}", "GiB used", t["mem_sub"]
-                elif key == "temp":
-                    d.value, vt, ut, st = temp, f"{temp:.0f}", "°C", "fan quiet" if temp < 65 else "warm" if temp < 80 else "hot"
-                elif key == "bat":
-                    d.value = self.s.info.get("bat") or 0
-                    vt, ut, st = f"{d.value}", "percent", t["bat_foot"]
-                else:
-                    d.value, vt, ut, st = self.latest("gpu"), f"{self.latest('gpu'):.0f}", "percent", "graphics chip"
-                v.set_text(vt)
-                u.set_text(ut)
-                sub.set_text(st)
-                d.queue_draw()
-            label = next(n for s_, n in RANGES if s_ == self.range_secs)
-            self.l_legend.set_markup(f"Last {label} · <span foreground='{self.colors['accent']}'>CPU</span> · "
-                                     f"<span foreground='{SERIES['mem']}'>memory</span>")
-            self.fill_procs(self.proc_rows)
+            self.fill_procs(self.v.proc_rows)
         self.redraw()
 
     def redraw(self):
-        for g in getattr(self, "graphs", []):
+        for g in getattr(self.v, "graphs", []) if self.v else []:
             g.queue_draw()
 
     def after_show(self):
@@ -1037,8 +964,6 @@ class Monitor:
             self.open("panel")
         elif k in (Gdk.KEY_2, Gdk.KEY_eacute, Gdk.KEY_KP_2):
             self.open("side")
-        elif k in (Gdk.KEY_3, Gdk.KEY_quotedbl, Gdk.KEY_KP_3):
-            self.open("full")
         elif k in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and self.view == "panel":
             self.set_tab("processes" if self.tab == "overview" else "overview")
         else:
