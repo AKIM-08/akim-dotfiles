@@ -43,6 +43,9 @@ shown() {
     awww query 2>/dev/null | sed -n 's/.*image: *//p' | head -1
 }
 
+# A transition left over from before would keep its old picture above the wallpaper
+pkill -f "wallfx/wallfx-play.py" 2>/dev/null
+
 # The transition plays over still pictures: stop the animation that is playing now
 python3 "$LIVE" stop
 fallback="${2:-outer}"
@@ -63,7 +66,8 @@ played=""
 # Each switch logs what wallfx did, so a silent failure can be diagnosed
 LOG="$HOME/.cache/wallfx/last.log"
 mkdir -p "$(dirname "$LOG")"
-{ echo "== $(date '+%F %T')  mode=$mode"; echo "old: $old"; echo "new: $new"; } > "$LOG"
+{ echo "== $(date '+%F %T')  mode=$mode"; echo "old: $old"; echo "new: $new"
+  echo "awww-daemon pid: $(pgrep -x awww-daemon | tr '\n' ' ')"; echo "awww query: $(awww query 2>&1 | head -2)"; } > "$LOG"
 
 if [ "$mode" != classic ] && [ -f "$old" ] && [ "$old" != "$new" ]; then
     py=python3; [ -x "$WALLFX_VENV" ] && py="$WALLFX_VENV"
@@ -87,10 +91,21 @@ fi
 "$APPLY_THEME" "$new" 9>&-
 wait
 
-# Make sure the new wallpaper is what awww shows (the switch under the transition can fail)
-now=$(shown)
-if [ -n "$now" ] && [ "$(readlink -f "$now")" != "$new" ]; then
-    echo "awww still showed $now: setting $new again" >> "$LOG"
-    awww img "$new" --transition-type fade --transition-fps 60 --resize crop
+# Make sure the new wallpaper is what awww shows (the switch under the transition can fail),
+# now and again a few seconds later (something may put the old one back), unless another change
+# was made in the meantime
+check() {
+    [ "$(readlink -f "$CURRENT")" = "$new" ] || return 0
+    local now; now=$(shown)
+    echo "[$1] awww-daemon pid: $(pgrep -x awww-daemon | tr '\n' ' ') shows: ${now:-?}" >> "$LOG"
+    if [ -n "$now" ] && [ "$(readlink -f "$now")" != "$new" ]; then
+        echo "[$1] not the new wallpaper: setting it again" >> "$LOG"
+        awww img "$new" --transition-type fade --transition-fps 60 --resize crop
+    fi
+}
+check end
+if [ -z "$animated" ]; then
+    ( exec 9>&-; sleep 2; check "+2s"; sleep 4; check "+6s" ) >/dev/null 2>&1 &
+    disown
 fi
 [ -n "$animated" ] && python3 "$LIVE" play "$animated" 9>&-

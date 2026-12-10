@@ -342,19 +342,74 @@ class Widgets(Gtk.Window):
             return False
         self.title.set_text(f[1])
         self.artist.set_text(f[2])
-        pix = None
         url = f[3]
-        if url.startswith("file://"):
-            try:
-                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(url[7:], 48, 48, True)
-            except Exception:
-                pix = None
-        if pix:
-            self.cover.set_from_pixbuf(pix)
-        else:
+        if url != getattr(self, "cover_url", None):
+            self.cover_url = url
             self.cover.set_from_icon_name("audio-x-generic", Gtk.IconSize.DIALOG)
+            if url:
+                # browsers give a web address: downloaded once (same cache as the notification center)
+                threading.Thread(target=self.load_cover, args=(url,), daemon=True).start()
         self.song.show()
         return False
+
+    def load_cover(self, url):
+        path = cover_path(url)
+        pix = None
+        if path:
+            try:
+                pix = rounded_square(GdkPixbuf.Pixbuf.new_from_file(path), 52, 10)
+            except Exception:              # noqa: BLE001
+                pix = None
+        if pix:
+            GLib.idle_add(lambda: (url == self.cover_url and self.cover.set_from_surface(pix), False)[1])
+
+
+ART_CACHE = Path.home() / ".cache" / "quickpanel"
+
+
+def cover_path(url):
+    """Local file for cover art: file:// directly, http(s) downloaded once into a cache."""
+    import hashlib
+    import urllib.parse
+    import urllib.request
+    if url.startswith("file://"):
+        p = urllib.parse.unquote(url[7:])
+        return p if os.path.isfile(p) else None
+    if url.startswith(("http://", "https://")):
+        ART_CACHE.mkdir(parents=True, exist_ok=True)
+        dest = ART_CACHE / (hashlib.md5(url.encode()).hexdigest() + ".img")
+        if not dest.exists():
+            try:
+                with urllib.request.urlopen(url, timeout=4) as r:
+                    data = r.read(4_000_000)
+                dest.write_bytes(data)
+            except Exception:              # noqa: BLE001
+                return None
+        return str(dest)
+    return None
+
+
+def rounded_square(pix, size, radius):
+    """The picture cropped to a square (centre), scaled to size, with rounded corners (a surface)."""
+    w, h = pix.get_width(), pix.get_height()
+    side = min(w, h)
+    pix = pix.new_subpixbuf((w - side) // 2, (h - side) // 2, side, side)
+    scale = 2                                       # sharp on HiDPI screens too
+    px = size * scale
+    pix = pix.scale_simple(px, px, GdkPixbuf.InterpType.BILINEAR)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
+    cr = cairo.Context(surf)
+    r = radius * scale
+    cr.new_sub_path()
+    cr.arc(px - r, r, r, -math.pi / 2, 0)
+    cr.arc(px - r, px - r, r, 0, math.pi / 2)
+    cr.arc(r, px - r, r, math.pi / 2, math.pi)
+    cr.arc(r, r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+    Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
+    cr.fill()
+    surf.set_device_scale(scale, scale)
+    return surf
 
 
 # ------------------------------------------------------------------------------ volume & brightness
