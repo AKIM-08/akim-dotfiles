@@ -12,7 +12,6 @@ Enter / → next, ← back, Esc closes. Closing it any way counts as seen (~/.co
 import json
 import os
 import pwd
-import re
 import subprocess
 import sys
 import threading

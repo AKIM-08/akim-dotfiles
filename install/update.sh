@@ -268,6 +268,12 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         done
         restarted+=("clipboard")
     fi
+    if changed scripts/sysmon.py; then
+        # the monitor stays loaded: start the new version (hidden)
+        pkill -INT -f "scripts/sysmon.py" 2>/dev/null
+        sleep 0.3
+        setsid -f python3 "$HOME/.config/hypr/scripts/sysmon.py" --daemon >/dev/null 2>&1
+    fi
     if changed scripts/clipboard.py; then
         # the clipboard stays loaded: start the new version (hidden) instead of keeping the old one
         pkill -INT -f "scripts/clipboard.py" 2>/dev/null     # INT quits even when it is open

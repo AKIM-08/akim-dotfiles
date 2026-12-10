@@ -24,6 +24,7 @@ SHORTCUTS=(
     "󰙯  SUPER + D                  󰄾  Discord"
     "󰅌  SUPER + V                  󰄾  Clipboard History Manager (Rofi - Toggle)"
     "󰈆  SUPER + Escape             󰄾  Power Menu (snmenu CS:GO Radial)"
+    "󰓅  SUPER + SHIFT + Escape     󰄾  System monitor: graphs and the programs using the most"
     "󰂚  SUPER + N                  󰄾  Notification Center (SwayNC)"
     "󰄀  SUPER + P                  󰄾  Capture bar: shots, copy text, recording"
     "󰄀  SUPER + SHIFT + P          󰄾  Screenshot Region (Draw Box)"

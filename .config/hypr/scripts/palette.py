@@ -89,6 +89,8 @@ ACTIONS = [
     ("Wi-Fi", "wifi network internet wireless", "\U000f05a9", f"python3 {S}/netmenu.py wifi", False),
     ("Bluetooth", "bluetooth headphones devices", "\U000f00af", f"python3 {S}/netmenu.py bt", False),
     ("Screens", "display monitor hdmi projector mirror extend", "\U000f0379", f"python3 {S}/overlay_menu.py screens", False),
+    ("System monitor", "task manager cpu memory processes btop graphs usage kill", "\U000f04c5",
+     f"python3 {S}/sysmon.py", False),
     ("Power profile", "battery performance saver balanced", "\U000f0079", f"{S}/power-mode.sh menu", False),
     ("Mute the sound", "volume mute audio", "\U000f075f", f"{S}/volume-control.sh mute", False),
     ("Mute the microphone", "mic microphone mute", "\U000f036d", f"{S}/volume-control.sh mic-mute", False),
