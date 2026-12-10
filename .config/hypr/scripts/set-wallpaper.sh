@@ -34,16 +34,29 @@ case "${new,,}" in
             exit 1
         } ;;
 esac
+# One change at a time: picking again while a transition plays waits for it
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/set-wallpaper.lock"
+flock -w 20 9
+
+# What awww shows right now (the image path), empty when it can't say
+shown() {
+    awww query 2>/dev/null | sed -n 's/.*image: *//p' | head -1
+}
+
 # The transition plays over still pictures: stop the animation that is playing now
 python3 "$LIVE" stop
 fallback="${2:-outer}"
-old=$(readlink -f "$CURRENT" 2>/dev/null)
-ln -sf "$new" "$CURRENT"
 
 if ! pgrep -x awww-daemon >/dev/null; then
-    awww-daemon >/dev/null 2>&1 & disown
+    awww-daemon >/dev/null 2>&1 9>&- & disown      # 9>&-: programs left running never hold the lock
     sleep 0.5
 fi
+
+# The transition starts from what is really on screen (current.jpg can be ahead of it when a
+# change didn't go through)
+old=$(shown); old=$(readlink -f "$old" 2>/dev/null)
+[ -f "$old" ] || old=$(readlink -f "$CURRENT" 2>/dev/null)
+ln -sf "$new" "$CURRENT"
 
 mode=$(cat "$MODE_FILE" 2>/dev/null || echo outline)
 played=""
@@ -58,7 +71,7 @@ if [ "$mode" != classic ] && [ -f "$old" ] && [ "$old" != "$new" ]; then
     echo "map ($py): ${map:-<none>}" >> "$LOG"
     if [ -n "$map" ] && [ -f "$map" ]; then
         # Falls back to the awww transition by itself if GTK layer shell / OpenGL are missing
-        python3 "$WALLFX/wallfx-play.py" "$old" "$new" "$map" --fallback "$fallback" >>"$LOG" 2>&1 &
+        python3 "$WALLFX/wallfx-play.py" "$old" "$new" "$map" --fallback "$fallback" >>"$LOG" 2>&1 9>&- &
         played=1
     fi
 elif [ "$old" = "$new" ]; then
@@ -71,6 +84,13 @@ if [ -z "$played" ]; then
 fi
 
 # Recolor while the transition plays
-"$APPLY_THEME" "$new"
+"$APPLY_THEME" "$new" 9>&-
 wait
-[ -n "$animated" ] && python3 "$LIVE" play "$animated"
+
+# Make sure the new wallpaper is what awww shows (the switch under the transition can fail)
+now=$(shown)
+if [ -n "$now" ] && [ "$(readlink -f "$now")" != "$new" ]; then
+    echo "awww still showed $now: setting $new again" >> "$LOG"
+    awww img "$new" --transition-type fade --transition-fps 60 --resize crop
+fi
+[ -n "$animated" ] && python3 "$LIVE" play "$animated" 9>&-
