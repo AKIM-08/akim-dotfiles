@@ -257,18 +257,27 @@ class Widgets(Gtk.Window):
         texts.show_all()
         left.pack_start(self.song, False, False, 0)
         grid.add_overlay(left)
-        self.cal = Gtk.Label()
-        self.cal.get_style_context().add_class("w-card")
-        self.cal.get_style_context().add_class("w-cal")
+        # The month, floating on the wallpaper like the clock. Click: the calendar and weather
+        # pop-up; scroll: other months (back to this one after a while)
+        self.cal = Gtk.EventBox()
+        self.cal.set_visible_window(False)
         self.cal.set_halign(Gtk.Align.END)
         self.cal.set_valign(Gtk.Align.END)
-        self.cal.set_margin_end(70)
-        self.cal.set_margin_bottom(80)
+        self.cal.set_margin_end(74)
+        self.cal.set_margin_bottom(84)
+        self.cal.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.SCROLL_MASK)
+        self.cal.connect("button-press-event", self.on_cal_click)
+        self.cal.connect("scroll-event", self.on_cal_scroll)
+        self.cal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.cal.add(self.cal_box)
         self.cal.set_no_show_all(True)
         grid.add_overlay(self.cal)
         self.add(grid)
-        self.connect("size-allocate", lambda *_: click_through(self))
+        self.connect("size-allocate", lambda *_: self.update_input())
+        self.cal.connect("size-allocate", lambda *_: GLib.idle_add(self.update_input))   # 5 or 6 weeks
         self.cal_day = None
+        self.cal_shift = 0               # months away from this one (scrolling)
+        self.cal_back = 0
         self.song_on = False
         self.last_song = None
         self.alive = True
@@ -283,6 +292,9 @@ class Widgets(Gtk.Window):
         for w in (self.clock, self.date):
             w.set_visible(cfg["clock"])
         self.cal.set_visible(cfg["calendar"])
+        if cfg["calendar"]:
+            self.cal_box.show_all()
+        GLib.idle_add(self.update_input)
         self.song_on = cfg["song"]
         self.set_song(self.last_song)
 
@@ -301,22 +313,80 @@ class Widgets(Gtk.Window):
             self.calendar()
         return True
 
+    def update_input(self):
+        """Clicks go through to the desktop, except on the calendar."""
+        click_through(self, self.cal if self.cal.get_visible() else None)
+        return False
+
     def calendar(self):
         import calendar as cal
+        for c in self.cal_box.get_children():
+            c.destroy()
         today = time.localtime()
-        acc = self.extras.pal["accent"]
-        lines = [f'<b><span foreground="{acc}">{time.strftime("%B %Y"):^20}</span></b>', "Mo Tu We Th Fr Sa Su"]
-        for week in cal.Calendar(0).monthdayscalendar(today.tm_year, today.tm_mon):
-            cells = []
-            for d in week:
-                if d == 0:
-                    cells.append("  ")
-                elif d == today.tm_mday:
-                    cells.append(f'<span background="{acc}" foreground="{ink(acc)}"><b>{d:2}</b></span>')
-                else:
-                    cells.append(f"{d:2}")
-            lines.append(" ".join(cells))
-        self.cal.set_markup("\n".join(lines))
+        y, m = today.tm_year, today.tm_mon - 1 + self.cal_shift
+        y, m = y + m // 12, m % 12 + 1
+        head = Gtk.Box(spacing=12)
+        head.set_margin_bottom(8)
+        month = Gtk.Label(label=time.strftime("%B", (y, m, 1, 0, 0, 0, 0, 1, -1)).capitalize(), xalign=0)
+        month.get_style_context().add_class("wc-month")
+        year = Gtk.Label(label=str(y), xalign=0)
+        year.get_style_context().add_class("wc-year")
+        year.set_valign(Gtk.Align.BASELINE)
+        month.set_valign(Gtk.Align.BASELINE)
+        head.pack_start(month, False, False, 0)
+        head.pack_start(year, False, False, 0)
+        self.cal_box.pack_start(head, False, False, 0)
+        g = Gtk.Grid(column_spacing=6, row_spacing=6)
+        first = cal.Calendar(0)
+        names = [time.strftime("%a", (2024, 1, d, 0, 0, 0, d - 1, 1, -1))[:2].capitalize() for d in range(1, 8)]
+        for col, n in enumerate(names):
+            lab = Gtk.Label(label=n)
+            lab.get_style_context().add_class("wc-head")
+            if col > 4:
+                lab.get_style_context().add_class("we")
+            g.attach(lab, col, 0, 1, 1)
+        for row, week in enumerate(first.monthdatescalendar(y, m), start=1):
+            for col, d in enumerate(week):
+                lab = Gtk.Label(label=str(d.day))
+                lab.set_size_request(40, 40)
+                ctx = lab.get_style_context()
+                ctx.add_class("wc-day")
+                if d.month != m:
+                    ctx.add_class("out")
+                elif (d.year, d.month, d.day) == (today.tm_year, today.tm_mon, today.tm_mday):
+                    ctx.add_class("today")
+                elif col > 4:
+                    ctx.add_class("we")
+                g.attach(lab, col, row, 1, 1)
+        self.cal_box.pack_start(g, False, False, 0)
+        if self.cal.get_visible():
+            self.cal_box.show_all()
+
+    def on_cal_click(self, _w, e):
+        if e.button == 1:
+            subprocess.Popen(["python3", str(Path(__file__).resolve().parent / "datepanel.py")],
+                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+
+    def on_cal_scroll(self, _w, e):
+        ok, _dx, dy = e.get_scroll_deltas()
+        if not ok or dy == 0:
+            ok, direction = e.get_scroll_direction()
+            dy = {Gdk.ScrollDirection.UP: -1, Gdk.ScrollDirection.DOWN: 1}.get(direction, 0) if ok else 0
+        if dy:
+            self.cal_shift += 1 if dy > 0 else -1
+            self.calendar()
+            if self.cal_back:
+                GLib.source_remove(self.cal_back)
+            self.cal_back = GLib.timeout_add_seconds(20, self.cal_home)
+        return True
+
+    def cal_home(self):
+        self.cal_back = 0
+        if self.cal_shift:
+            self.cal_shift = 0
+            self.calendar()
+        return False
 
     def watch_song(self):
         fmt = "{{status}}\t{{title}}\t{{artist}}\t{{mpris:artUrl}}"
@@ -867,7 +937,17 @@ class Extras:
         .w-card {{ background: {rgba(b, .55)}; border-radius: 16px; padding: 10px 14px; }}
         .w-title {{ font-weight: 700; font-size: 14px; }}
         .w-sub {{ color: {rgba(f, .65)}; font-size: 12px; }}
-        .w-cal {{ font-family: "JetBrainsMono Nerd Font", monospace; font-size: 14px; padding: 14px 18px; }}
+        .wc-month {{ font-size: 34px; font-weight: 800; letter-spacing: -1px; color: {f};
+                     text-shadow: 0 2px 12px rgba(0,0,0,0.6); }}
+        .wc-year {{ font-size: 20px; font-weight: 700; color: {a}; text-shadow: 0 2px 10px rgba(0,0,0,0.6); }}
+        .wc-head {{ font-size: 12px; font-weight: 700; color: {rgba(f, .72)}; text-shadow: 0 1px 8px rgba(0,0,0,0.6); }}
+        .wc-head.we {{ color: {a}; }}
+        .wc-day {{ font-size: 17px; font-weight: 600; color: {f}; border-radius: 99px;
+                   text-shadow: 0 2px 10px rgba(0,0,0,0.65); }}
+        .wc-day.we {{ color: {rgba(f, .62)}; }}
+        .wc-day.out {{ color: {rgba(f, .28)}; }}
+        .wc-day.today {{ background: {a}; color: {ink(a)}; font-weight: 800; text-shadow: none;
+                         box-shadow: 0 0 18px {rgba(a, .55)}; }}
         """
         prov = Gtk.CssProvider()
         prov.load_from_data(css.encode())
