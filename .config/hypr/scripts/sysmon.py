@@ -553,6 +553,9 @@ class Monitor:
     # -------------------------------------------------------------- show / hide
     def request(self, view=""):
         if view not in VIEWS:
+            if self.win is not None and self.view == "panel" and self.panel_elsewhere():
+                self.open("panel")            # left on another workspace: bring it here
+                return
             if self.win is not None:          # the shortcut again closes it
                 self.close()
                 return
@@ -596,6 +599,20 @@ class Monitor:
         self.sure = None
         self.s.prev_proc = {}
         self.s.proc_hist = {}
+
+    def panel_elsewhere(self):
+        """True when the panel window sits on a workspace other than the one in front."""
+        try:
+            import subprocess
+            here = json.loads(subprocess.run(["hyprctl", "activeworkspace", "-j"], capture_output=True,
+                                             text=True, timeout=1).stdout)["id"]
+            for c in json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True,
+                                               text=True, timeout=1).stdout):
+                if c.get("class") == "sysmon" and c.get("pid") == os.getpid():
+                    return c["workspace"]["id"] != here
+        except Exception:                      # noqa: BLE001
+            pass
+        return False
 
     def layer_window(self, namespace, layer, anchors, keyboard, zone=-1, margins=None):
         w = Gtk.Window(title="System monitor")
@@ -685,19 +702,17 @@ class Monitor:
 
     def build_panel(self):
         sw, sh = self.screen_size()
-        w = self.layer_window("sysmon", GtkLayerShell.Layer.OVERLAY if GtkLayerShell else None,
-                              [GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
-                               GtkLayerShell.Edge.RIGHT] if GtkLayerShell else [],
-                              GtkLayerShell.KeyboardMode.EXCLUSIVE if GtkLayerShell else None)
+        # an ordinary window (not an overlay): it stays on the workspace it was opened on,
+        # other windows can go over it, and Super + drag moves it like any window
+        w = Gtk.Window(title="System monitor")
+        w.set_decorated(False)
+        w.set_app_paintable(True)
+        if w.get_screen().get_rgba_visual():
+            w.set_visual(w.get_screen().get_rgba_visual())
+        w.set_default_size(min(1160, sw - 80), min(720, sh - 80))
         self.v.graphs = []
-        back = cls(Gtk.EventBox(), "backdrop")
-        back.connect("button-press-event", lambda *_: (self.close(), True)[1])
-        holder = Gtk.EventBox()
-        holder.connect("button-press-event", lambda *_: True)
-        holder.set_halign(Gtk.Align.CENTER)
-        holder.set_valign(Gtk.Align.CENTER)
         panel = cls(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12), "panel")
-        panel.set_size_request(min(1160, sw - 80), min(720, sh - 80))
+        panel.set_size_request(min(1000, sw - 80), min(640, sh - 80))
         tabs = Gtk.Box(spacing=4)
         self.v.tab_btns = {}
         for t, name in (("overview", "Overview"), ("processes", "Processes")):
@@ -751,9 +766,7 @@ class Monitor:
         scroll.add(pv)
         self.v.stack.add_named(scroll, "processes")
         panel.pack_start(self.v.stack, True, True, 0)
-        holder.add(panel)
-        back.add(holder)
-        w.add(back)
+        w.add(panel)
         return w
 
     def build_side(self):

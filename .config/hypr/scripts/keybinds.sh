@@ -36,6 +36,7 @@ SHORTCUTS=(
     "󰍉  SUPER + Space              󰄾  Command palette: apps, settings, files, actions, sums, emoji"
     "󰖲  SUPER + Tab                󰄾  Toggle Floating / Tiling Window"
     "󰓅  SUPER + T                  󰄾  System monitor: graphs and the programs using the most"
+    "󰌌  SUPER + K                  󰄾  On-screen keyboard (docked or floating)"
     "󰖲  SUPER + SHIFT + Space      󰄾  Center Window on Screen"
     "󰍹  SUPER + SHIFT + F          󰄾  Toggle Fullscreen Window"
     "󰅖  SUPER + A                  󰄾  Close Active Window"

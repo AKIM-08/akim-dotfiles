@@ -86,6 +86,15 @@ def rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
+def ink_on(hex_color: str) -> str:
+    """Dark or light text, whichever reads better on this background."""
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    lum = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    return "#16110f" if lum > 0.32 else "#ffffff"
+
+
 def fmt_time(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s // 60}:{s % 60:02d}"
@@ -312,6 +321,7 @@ class QuickPanel(Gtk.Window):
     # -------------------------------------------------------------- styling
     def apply_css(self):
         bg, fg, acc = self.colors["bg"], self.colors["fg"], self.colors["accent"]
+        ink = ink_on(acc)
         css = f"""
         * {{ font-family: "JetBrainsMono Nerd Font", monospace; color: {fg}; }}
         window {{ background: transparent; }}
@@ -347,10 +357,11 @@ class QuickPanel(Gtk.Window):
             background: {rgba(fg, 0.14)}; border-radius: 99px; min-width: 32px; min-height: 32px;
             font-size: 15px;
         }}
-        .tile.on .tile-icon {{ background: {rgba(fg, 0.25)}; }}
+        .tile.on .tile-icon {{ background: {rgba(ink, 0.16)}; }}
+        .tile.on, .tile.on * {{ color: {ink}; }}
         .tile-name {{ font-weight: 700; font-size: 12px; }}
         .tile-sub {{ color: {rgba(fg, 0.62)}; font-size: 10.5px; }}
-        .tile.on .tile-sub {{ color: {rgba(fg, 0.85)}; }}
+        .tile.on .tile-sub {{ color: {rgba(ink, 0.78)}; }}
         scale trough {{ background: {rgba(fg, 0.18)}; border-radius: 99px; min-height: 6px; border: none; }}
         scale highlight {{ background: {acc}; border-radius: 99px; border: none; }}
         scale slider {{ background: {fg}; border-radius: 99px; min-width: 14px; min-height: 14px; border: none; box-shadow: none; }}
@@ -358,7 +369,7 @@ class QuickPanel(Gtk.Window):
         .slider-icon {{ font-size: 15px; min-width: 22px; }}
         .notif {{ background: {rgba(fg, 0.10)}; border-radius: 16px; padding: 11px 14px; }}
         .notif:hover {{ background: {rgba(fg, 0.16)}; }}
-        .count {{ background: {acc}; border-radius: 99px; padding: 1px 9px; font-weight: 700; }}
+        .count {{ background: {acc}; border-radius: 99px; padding: 1px 9px; font-weight: 700; color: {ink}; }}
         """
         provider = Gtk.CssProvider()
         provider.load_from_data(css.encode())
@@ -394,6 +405,9 @@ class QuickPanel(Gtk.Window):
         self.battery_label.get_style_context().add_class("battery")
         box.pack_end(self.round_button("\U000f0425", self.open_power), False, False, 0)
         box.pack_end(self.round_button("\U000f0493", self.open_settings), False, False, 0)
+        kb = self.round_button("\U000f030c", lambda: self.close_then(f"python3 {SCRIPTS}/vkbd.py"))
+        kb.set_tooltip_text("On-screen keyboard")
+        box.pack_end(kb, False, False, 0)
         box.pack_end(self.battery_label, False, False, 6)
         return box
 

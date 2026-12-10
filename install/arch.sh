@@ -14,6 +14,7 @@ ARCH_PKGS=(
     kitty
     rofi-wayland
     cliphist
+    wtype
     wl-clipboard
     grim
     slurp

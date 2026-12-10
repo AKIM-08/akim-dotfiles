@@ -84,6 +84,7 @@ ACTIONS = [
     ("Choose a wallpaper", "wallpaper background picker", "\U000f02e9", f"{S}/rofi-wallpaper.sh", False),
     ("Bar style", "waybar theme bar", "\U000f0b28", f"python3 {S}/overlay_menu.py bartheme", False),
     ("Clipboard", "history copy paste", "\U000f0147", f"python3 {S}/clipboard.py", False),
+    ("On-screen keyboard", "virtual keyboard type touch osk", "\U000f030c", f"python3 {S}/vkbd.py", False),
     ("Quick panel", "wifi bluetooth volume brightness", "\U000f0493", f"python3 {S}/quickpanel.py", False),
     ("Notifications", "notification center swaync", "\U000f009a", "swaync-client -t -sw", False),
     ("Wi-Fi", "wifi network internet wireless", "\U000f05a9", f"python3 {S}/netmenu.py wifi", False),
@@ -809,6 +810,8 @@ def main():
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
         win.show_all()
         win.entry.grab_focus()
+        if "--query" in sys.argv[:-1]:        # palette.py --query ":"  opens on the emoji, for example
+            win.fill(sys.argv[sys.argv.index("--query") + 1])
         Gtk.main()
     finally:
         release_pid()

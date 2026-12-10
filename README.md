@@ -20,6 +20,7 @@ and in any language.
 | **Quick panel** (`Super + N`) | Live music card, Wi-Fi, Bluetooth, mute, mic, do-not-disturb, night light, caffeine, dark mode, screenshot, volume and brightness sliders. |
 | **Welcome tour** | At the first login: wallpaper, light or dark, bar style and five shortcuts to try, every choice applied as you click. Settings → About → Show the tour again. |
 | **Updates in Settings** | Settings → About lists what changed on GitHub and updates in one click (your settings are kept), and counts the system package updates. |
+| **On-screen keyboard** (`Super + K`, or the keyboard button in the quick panel) | For a broken keyboard or a touch screen: a full AZERTY keyboard across the bottom (windows make room), or a small one you drag anywhere, resize from its corner and make see-through by scrolling on its bar. Word suggestions, emoji and clipboard, Ctrl / Alt / Super shortcuts. It types into the window you were in, in the wallpaper's colours. |
 | **System monitor** (`Super + T`) | Live graphs for CPU (and each thread), memory, network, disk, battery and the graphics chip, over the last minute, 5 minutes or hour, and the programs using the most (End closes one). Two views: a panel, and a column on the right that windows make room for (also a click on the bar's CPU or memory). |
 | **Command palette** (`Super + Space`) | One search for apps, every setting, actions (lock, dark mode, Wi-Fi, screenshot...), shortcuts, files, sums (`12*7`), emoji (`:heart`) and commands (`> htop`). The things you use most come first. |
 | **Launcher** (`Super + Q`) | Apps and files in one window; `Tab` switches between them, `Ctrl + Enter` opens a folder. |
@@ -108,6 +109,7 @@ Puts back the configuration you had before the first install (the oldest backup 
 |---|---|
 | `Super + Return` | Terminal (kitty) |
 | `Super + T` | System monitor (1 2 switch view) |
+| `Super + K` | On-screen keyboard |
 | `Super + Space` | Command palette: search apps, settings, actions, files, sums, emoji |
 | `Super + Q` | Launcher (apps and files) |
 | `Super + F` | Files (Nautilus) |

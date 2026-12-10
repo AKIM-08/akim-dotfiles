@@ -73,7 +73,9 @@ check_packages() {
         missing+=("$pkg"); reasons+=("$why")
     done < <(printf '%s\n' \
         "libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it" \
-        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"         "hyprpicker|the screen stays still while you choose an area to capture (and the colour picker)"         "tesseract-ocr|Copy text in the capture bar reads the words in a picture with it"; va_driver)
+        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"         "hyprpicker|the screen stays still while you choose an area to capture (and the colour picker)"         "tesseract-ocr|Copy text in the capture bar reads the words in a picture with it" \
+        "wtype|the on-screen keyboard (Super + K) types with it" \
+        "wfrench|word suggestions on the on-screen keyboard"; va_driver)
     [ ${#missing[@]} -gt 0 ] || return 0
     warn "Missing package(s):"
     for i in "${!missing[@]}"; do say "  ${missing[$i]}: ${reasons[$i]}"; done
@@ -273,6 +275,12 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         pkill -INT -f "scripts/sysmon.py" 2>/dev/null
         sleep 0.3
         setsid -f python3 "$HOME/.config/hypr/scripts/sysmon.py" --daemon >/dev/null 2>&1
+    fi
+    if changed scripts/vkbd.py; then
+        # the on-screen keyboard stays loaded: start the new version (hidden)
+        pkill -INT -f "scripts/vkbd.py" 2>/dev/null
+        sleep 0.3
+        setsid -f python3 "$HOME/.config/hypr/scripts/vkbd.py" --daemon >/dev/null 2>&1
     fi
     if changed scripts/clipboard.py; then
         # the clipboard stays loaded: start the new version (hidden) instead of keeping the old one

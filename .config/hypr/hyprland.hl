@@ -17,6 +17,7 @@ exec-once = wl-paste --type text --watch ~/.config/hypr/scripts/clip-store.sh
 exec-once = wl-paste --type image --watch ~/.config/hypr/scripts/clip-store.sh
 exec-once = sh -c "sleep 6; python3 ~/.config/hypr/scripts/clipboard.py --daemon"   # Super + V opens at once
 exec-once = sh -c "sleep 8; python3 ~/.config/hypr/scripts/sysmon.py --daemon"   # monitor: history from login
+exec-once = sh -c "sleep 9; python3 ~/.config/hypr/scripts/vkbd.py --daemon"   # on-screen keyboard, hidden until Super + K
 exec-once = ~/.config/hypr/scripts/battery-hibernate-watch.sh
 exec-once = ~/.config/hypr/scripts/sync-app-icons.sh
 exec-once = udiskie --tray --notify
@@ -371,6 +372,7 @@ bindrt = ALT, ALT_L, exec, ~/.config/hypr/scripts/overview.sh overview-release
 bind = $mainMod SHIFT, D, exec, python3 ~/.config/hypr/scripts/overlay_menu.py screens
 bind = $mainMod SHIFT, SPACE, centerwindow
 bind = $mainMod, T, exec, python3 ~/.config/hypr/scripts/sysmon.py   # system monitor (Super + Tab floats)
+bind = $mainMod, K, exec, python3 ~/.config/hypr/scripts/vkbd.py   # on-screen keyboard
 bind = $mainMod, D, exec, discord --enable-features=WebRTCPipeWireCapturer
 bind = $mainMod SHIFT, F, fullscreen
 bind = $mainMod, N, exec, python3 ~/.config/hypr/scripts/quickpanel.py
@@ -450,6 +452,16 @@ windowrule {
     center = 1
 }
 windowrule {
+    name = sysmon-window
+    match:class = ^(sysmon)$
+    float = true
+    size = 1160 720
+    center = 1
+    rounding = 24
+    border_size = 0
+    opacity = 1.0 override 1.0 override
+}
+windowrule {
     name = characters-float
     match:class = (?i)^(org.gnome.Characters|gnome-characters)$
     match:float = true
@@ -501,12 +513,12 @@ layerrule = blur on, match:namespace overlay-menu
 layerrule = ignore_alpha 0.2, match:namespace overlay-menu
 layerrule = animation fade, match:namespace overlay-menu
 layerrule = blur on, match:namespace welcome-tour
-layerrule = blur on, match:namespace sysmon
-layerrule = ignore_alpha 0.5, match:namespace sysmon
-layerrule = animation fade, match:namespace sysmon
 layerrule = blur on, match:namespace sysmon-side
 layerrule = ignore_alpha 0.5, match:namespace sysmon-side
 layerrule = animation slide, match:namespace sysmon-side
+layerrule = blur on, match:namespace vkbd
+layerrule = ignore_alpha 0.5, match:namespace vkbd
+layerrule = animation slide, match:namespace vkbd
 layerrule = ignore_alpha 0.5, match:namespace welcome-tour
 layerrule = animation fade, match:namespace welcome-tour
 layerrule = blur on, match:namespace wallpicker

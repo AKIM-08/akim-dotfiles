@@ -98,6 +98,8 @@ APT_CORE_PKGS=(
     waybar
     rofi
     cliphist
+    wtype
+    wfrench
     wl-clipboard
     grim
     slurp

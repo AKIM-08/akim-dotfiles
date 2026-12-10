@@ -1,0 +1,809 @@
+#!/usr/bin/env python3
+"""vkbd.py - the on-screen keyboard (Super + K, or the keyboard button in the quick panel).
+
+Two ways to show it:
+    dock    a full AZERTY keyboard across the bottom of the screen; windows make room for it
+    float   a compact keyboard you drag anywhere by its top bar; drag the corner to resize it,
+            scroll on the bar to make it more or less see-through
+
+    vkbd.py             show / hide (in the way it was last shown)
+    vkbd.py dock|float  show it that way
+
+It never takes the keyboard focus: what you click is typed into the window you were in (with
+wtype). Shift once for one capital, twice to keep it; Ctrl, Alt and Super stay pressed for the
+next key. Word suggestions come from the system word list (wfrench) and the words you pick most.
+Colours follow the wallpaper.
+
+It stays loaded in the background after the first use, so it shows and hides at once: a second
+launch only signals the running one (SIGUSR1).
+"""
+
+import os
+import signal
+import sys
+from pathlib import Path
+
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+DAEMON_PID = RUN / "vkbd-daemon.pid"
+REQUEST = RUN / "vkbd-request"
+MODES = ("dock", "float")
+
+
+def _signal_running():
+    """Pass the request to the running keyboard, before the slow GTK imports. True when there is one."""
+    try:
+        pid = int(DAEMON_PID.read_text().strip())
+        if b"vkbd.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
+            REQUEST.write_text(next((a for a in sys.argv[1:] if a in MODES), ""))
+            os.kill(pid, signal.SIGUSR1)
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+if __name__ == "__main__" and "--daemon" not in sys.argv and _signal_running():
+    sys.exit(0)
+
+import bisect        # noqa: E402
+import json          # noqa: E402
+import queue         # noqa: E402
+import shutil        # noqa: E402
+import subprocess    # noqa: E402
+import threading     # noqa: E402
+import time          # noqa: E402
+
+import gi            # noqa: E402
+gi.require_version("Gdk", "3.0")
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk   # noqa: E402
+
+try:
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell           # noqa: E402
+except (ImportError, ValueError):
+    GtkLayerShell = None
+
+HOME = Path.home()
+SCRIPTS = Path(__file__).resolve().parent
+CACHE = HOME / ".cache" / "akim-dotfiles"
+STATE = CACHE / "vkbd.json"
+LEARNED = CACHE / "vkbd-words.json"
+WAL = HOME / ".cache" / "wal" / "colors.json"
+DICTS = ("/usr/share/dict/french", "/usr/share/dict/words")
+NERD = '"JetBrainsMono Nerd Font"'
+
+# AZERTY: what Shift (and Caps Lock, on the number row) gives
+SHIFTED = {"²": "²", "&": "1", "é": "2", '"': "3", "'": "4", "(": "5", "-": "6", "è": "7", "_": "8",
+           "ç": "9", "à": "0", ")": "°", "=": "+", "^": "¨", "$": "£", "ù": "%", "*": "µ", "<": ">",
+           ",": "?", ";": ".", ":": "/", "!": "§"}
+
+
+# ------------------------------------------------------------------------------ layouts
+# a key: (kind, label, value, width in key units)
+def C(chars):
+    return [("ch", c, c, 1) for c in chars]
+
+
+def K(label, keysym, units=1):
+    return ("key", label, keysym, units)
+
+
+def M(label, mod, units=1):
+    return ("mod", label, mod, units)
+
+
+SHIFT = ("shift", "⇧", "", 1.5)
+CAPS = ("caps", "⇪", "", 1.5)
+ENTER = ("key", "↵", "Return", 1.5)
+BACK = K("⌫", "BackSpace", 2)
+REPEATS = {"BackSpace", "Left", "Right", "Up", "Down", "Delete"}
+
+DOCK_BOTTOM = [K("Échap", "Escape"), M("Ctrl", "ctrl", 1.5), M("Super", "logo"), M("Alt", "alt"),
+               ("layer", "&123", "", 1.5), ("ch", "espace", " ", 6), K("←", "Left"), K("↓", "Down"),
+               K("→", "Right")]
+DOCK_NUM = C("²&é\"'(-è_çà)=") + [BACK]
+LAYOUTS = {
+    ("dock", "abc"): [
+        DOCK_NUM,
+        [K("⇥", "Tab", 1.5)] + C("azertyuiop^$") + [K("Suppr", "Delete", 1.5)],
+        [CAPS] + C("qsdfghjklmù*") + [ENTER],
+        [SHIFT] + C("<wxcvbn,;:!") + [K("↑", "Up"), SHIFT],
+        DOCK_BOTTOM,
+    ],
+    ("dock", "sym"): [
+        DOCK_NUM,
+        [K("⇥", "Tab", 1.5)] + C("@#€{}[]|\\~`%") + [K("Suppr", "Delete", 1.5)],
+        [CAPS] + C("âêîôûëïüÿœæ…") + [ENTER],
+        [SHIFT] + C("«»°§µ£¤©®™×") + [K("↑", "Up"), SHIFT],
+        [("layer", "abc", "", 1.5) if k[0] == "layer" else k for k in DOCK_BOTTOM],
+    ],
+    ("float", "abc"): [
+        C("azertyuiop"),
+        C("qsdfghjklm"),
+        [SHIFT] + C("wxcvbn'") + [K("⌫", "BackSpace", 1.5)],
+        [("layer", "?123", "", 1.5), ("ch", ",", ",", 1), ("ch", "espace", " ", 4.5), ("ch", ".", ".", 1),
+         ("key", "↵", "Return", 2)],
+    ],
+    ("float", "sym"): [
+        C("1234567890"),
+        C("@#€&-+()/\""),
+        [SHIFT] + C("éèàçê?!") + [K("⌫", "BackSpace", 1.5)],
+        [("layer", "abc", "", 1.5), ("ch", ",", ",", 1), ("ch", "espace", " ", 4.5), ("ch", ".", ".", 1),
+         ("key", "↵", "Return", 2)],
+    ],
+}
+
+
+# ------------------------------------------------------------------------------ helpers
+def wal():
+    c = {"bg": "#141824", "fg": "#eef1f7", "accent": "#7aa2f7"}
+    try:
+        d = json.loads(WAL.read_text())
+        c = {"bg": d["special"]["background"], "fg": d["special"]["foreground"], "accent": d["colors"]["color1"]}
+    except Exception:                      # noqa: BLE001
+        pass
+    return c
+
+
+def rgba(h, a):
+    h = h.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{a})"
+
+
+def ink(h):
+    """Dark or light text, whichever reads better on this colour."""
+    h = h.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+    return "#16110f" if 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] > 0.32 else "#ffffff"
+
+
+def css_text():
+    p = wal()
+    a, b, f, k = p["accent"], p["bg"], p["fg"], ink(p["accent"])
+    return f"""
+    * {{ font-family: "Inter", {NERD}, sans-serif; color: {f}; outline-style: none; text-shadow: none; }}
+    window {{ background: transparent; }}
+    button {{ background: none; background-image: none; border: none; box-shadow: none; padding: 0; min-height: 0; min-width: 0; }}
+    .kb {{ background: {rgba(b, .90)}; border: 1px solid {rgba(f, .13)}; padding: 10px 12px 12px 12px; }}
+    .kb.dock {{ border-radius: 22px 22px 0 0; border-bottom: none; }}
+    .kb.float {{ border-radius: 22px; }}
+    .key {{ background: {rgba(f, .10)}; border-radius: 12px; font-size: 18px; }}
+    .key:hover {{ background: {rgba(f, .17)}; }}
+    .key:active {{ background: {rgba(a, .55)}; }}
+    .key.fn label {{ font-size: 13px; color: {rgba(f, .78)}; }}
+    .key.on {{ background: {rgba(a, .45)}; }}
+    .key.lock {{ background: {a}; }}
+    .key.lock label {{ color: {k}; }}
+    .key.enter {{ background: {a}; }}
+    .key.enter label {{ color: {k}; font-weight: 700; }}
+    .key.enter:hover {{ background: {rgba(a, .85)}; }}
+    .tool {{ border-radius: 10px; padding: 5px 12px; font-size: 13px; color: {rgba(f, .80)}; }}
+    .tool label {{ color: {rgba(f, .80)}; }}
+    .tool:hover {{ background: {rgba(f, .12)}; }}
+    .sugg {{ border-radius: 10px; padding: 5px 12px; font-size: 15px; }}
+    .sugg:hover {{ background: {rgba(f, .12)}; }}
+    .sugg.first label {{ color: {a}; font-weight: 700; }}
+    .dim {{ color: {rgba(f, .55)}; font-size: 12px; }}
+    .grip {{ color: {rgba(f, .45)}; font-size: 14px; }}
+    """
+
+
+def load_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------------------ typing
+class Sender(threading.Thread):
+    """Runs wtype one call after the other, so fast taps arrive in order."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.q = queue.Queue()
+        self.ok = shutil.which("wtype") is not None
+        self.start()
+
+    def put(self, argv, text=None):
+        if self.ok:
+            self.q.put((argv, text))
+        else:
+            self.warn()
+
+    def warn(self):
+        if getattr(self, "warned", False):
+            return
+        self.warned = True
+        subprocess.Popen(["notify-send", "-a", "Keyboard", "On-screen keyboard needs wtype",
+                          "Install it: sudo apt install wtype"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def run(self):
+        while True:
+            argv, text = self.q.get()
+            try:
+                subprocess.run(argv, input=text, text=True, timeout=5,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:              # noqa: BLE001
+                pass
+
+
+class Words:
+    """Prefix suggestions: the system word list, words you picked before first."""
+
+    def __init__(self):
+        self.keys = []
+        self.known = set()
+        self.picked = load_json(LEARNED, {})
+        self.loading = False
+
+    def load(self):
+        if self.keys or self.loading:
+            return
+        self.loading = True
+
+        def work():
+            for path in DICTS:
+                try:
+                    lines = Path(path).read_text(encoding="utf-8", errors="ignore").split("\n")
+                except OSError:
+                    continue
+                pairs = sorted({(w.lower(),) for w in (x.strip() for x in lines) if w and "'" not in w})
+                self.keys = [p[0] for p in pairs]
+                self.known = set(self.keys)
+                break
+            self.loading = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def suggest(self, prefix, n=3):
+        if not prefix:
+            return []
+        low = prefix.lower()
+        cands = {}
+        for w, count in self.picked.items():
+            if w.startswith(low) and w != low:
+                cands[w] = 1000 + count * 10 - len(w)
+        i = bisect.bisect_left(self.keys, low)
+        seen = 0
+        while i < len(self.keys) and self.keys[i].startswith(low) and seen < 3000:
+            w = self.keys[i]
+            if w != low and w not in cands:
+                cands[w] = -len(w)
+            i += 1
+            seen += 1
+        best = sorted(cands, key=lambda w: (-cands[w], w))[:n]
+        if prefix[:1].isupper():
+            best = [w[:1].upper() + w[1:] for w in best]
+        return best
+
+    def learn(self, word):
+        w = word.lower()
+        if len(w) < 3 or w not in self.known:      # only real words, never passwords and the like
+            return
+        self.picked[w] = self.picked.get(w, 0) + 1
+        if len(self.picked) > 3000:                               # keep the most used
+            self.picked = dict(sorted(self.picked.items(), key=lambda kv: -kv[1])[:2000])
+        save_json(LEARNED, self.picked)
+
+
+# ------------------------------------------------------------------------------ the keyboard
+class Keyboard:
+    def __init__(self):
+        st = load_json(STATE, {})
+        self.mode = st.get("mode") if st.get("mode") in MODES else "dock"
+        self.fx, self.fy = st.get("x"), st.get("y")
+        self.fwidth = int(st.get("width") or 640)
+        self.opacity = float(st.get("opacity") or 0.95)
+        self.layer = "abc"
+        self.shift = False
+        self.shift_lock = False
+        self.last_shift = 0.0
+        self.caps = False
+        self.mods = set()
+        self.word = ""
+        self.keys = []                  # (button, label widget, spec)
+        self.sugg_btns = []
+        self.win = None
+        self.visible = False
+        self.sender = Sender()
+        self.words = Words()
+        self.rep = None
+        self.rep_fired = False
+        self.found = []
+        self.press_xy = (0, 0)
+        self.css = Gtk.CssProvider()
+        self.css.load_from_data(css_text().encode())
+        self.css_mtime = self.wal_mtime()
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), self.css,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    @staticmethod
+    def wal_mtime():
+        try:
+            return WAL.stat().st_mtime
+        except OSError:
+            return 0
+
+    def save(self):
+        save_json(STATE, {"mode": self.mode, "x": self.fx, "y": self.fy, "width": self.fwidth,
+                          "opacity": round(self.opacity, 2)})
+
+    def screen(self):
+        try:
+            disp = Gdk.Display.get_default()
+            seat = disp.get_default_seat()
+            _s, px, py = seat.get_pointer().get_position()
+            mon = disp.get_monitor_at_point(px, py) or disp.get_monitor(0)
+            g = mon.get_geometry()
+            return g.width, g.height
+        except Exception:                  # noqa: BLE001
+            return 1920, 1080
+
+    # -------------------------------------------------------------- show / hide
+    def request(self, mode=""):
+        if mode not in MODES:
+            if self.visible:
+                self.hide()
+                return
+            mode = self.mode
+        if self.visible and mode == self.mode:
+            self.hide()
+            return
+        self.show(mode)
+
+    def show(self, mode):
+        m = self.wal_mtime()
+        if m != self.css_mtime:
+            self.css_mtime = m
+            self.css.load_from_data(css_text().encode())
+        if self.win is None or mode != self.mode:
+            if self.win is not None:
+                self.win.destroy()
+            self.mode = mode
+            self.layer = "abc"
+            self.win = self.build()
+        self.words.load()
+        self.reset_word()
+        self.win.show_all()
+        self.refresh_labels()
+        self.visible = True
+        self.save()
+
+    def hide(self):
+        self.stop_repeat()
+        if self.win is not None:
+            self.win.hide()
+        self.visible = False
+        self.mods.clear()
+        self.shift = self.shift_lock = False
+
+    # -------------------------------------------------------------- building
+    def build(self):
+        w = Gtk.Window(title="Keyboard")
+        w.set_app_paintable(True)
+        w.set_accept_focus(False)
+        if w.get_screen().get_rgba_visual():
+            w.set_visual(w.get_screen().get_rgba_visual())
+        sw, sh = self.screen()
+        if GtkLayerShell:
+            GtkLayerShell.init_for_window(w)
+            GtkLayerShell.set_namespace(w, "vkbd")
+            GtkLayerShell.set_layer(w, GtkLayerShell.Layer.OVERLAY)
+            GtkLayerShell.set_keyboard_mode(w, GtkLayerShell.KeyboardMode.NONE)   # typing goes to your window
+            if self.mode == "dock":
+                for e in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT, GtkLayerShell.Edge.BOTTOM):
+                    GtkLayerShell.set_anchor(w, e, True)
+                GtkLayerShell.auto_exclusive_zone_enable(w)                      # windows make room
+            else:
+                GtkLayerShell.set_anchor(w, GtkLayerShell.Edge.TOP, True)
+                GtkLayerShell.set_anchor(w, GtkLayerShell.Edge.LEFT, True)
+                self.fwidth = max(360, min(self.fwidth, sw - 20))
+                if self.fx is None or self.fy is None:
+                    self.fx = (sw - self.fwidth) // 2
+                    self.fy = sh - int(self.fwidth * 0.48) - 70
+                self.fx = max(0, min(self.fx, sw - 80))
+                self.fy = max(0, min(self.fy, sh - 80))
+                GtkLayerShell.set_margin(w, GtkLayerShell.Edge.LEFT, self.fx)
+                GtkLayerShell.set_margin(w, GtkLayerShell.Edge.TOP, self.fy)
+        self.keys, self.sugg_btns = [], []
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        root.get_style_context().add_class("kb")
+        root.get_style_context().add_class(self.mode)
+        root.pack_start(self.build_bar(), False, False, 0)
+        self.grid_holder = Gtk.Box()
+        root.pack_start(self.grid_holder, True, True, 0)
+        self.fill_grid()
+        if self.mode == "float":
+            root.set_size_request(self.fwidth, -1)
+            root.set_opacity(self.opacity)
+            over = Gtk.Overlay()
+            over.add(root)
+            grip = Gtk.EventBox()
+            grip.add(self.lab("◢", "grip"))
+            grip.set_halign(Gtk.Align.END)
+            grip.set_valign(Gtk.Align.END)
+            grip.set_margin_end(5)
+            grip.set_margin_bottom(3)
+            grip.set_tooltip_text("Drag to resize")
+            grip.connect("button-press-event", self.drag_start)
+            grip.connect("motion-notify-event", self.on_resize)
+            grip.connect("button-release-event", lambda *_: self.save())
+            over.add_overlay(grip)
+            self.root = root
+            w.add(over)
+        else:
+            self.root = root
+            w.add(root)
+        return w
+
+    @staticmethod
+    def lab(text, cls=None):
+        lb = Gtk.Label(label=text)
+        if cls:
+            lb.get_style_context().add_class(cls)
+        return lb
+
+    def tool(self, text, tip, action, cls="tool"):
+        b = Gtk.Button()
+        b.add(self.lab(text))
+        b.set_can_focus(False)
+        b.set_focus_on_click(False)
+        b.set_tooltip_text(tip)
+        b.get_style_context().add_class(cls)
+        b.connect("clicked", lambda *_: action())
+        return b
+
+    def build_bar(self):
+        bar = Gtk.Box(spacing=4)
+        sugg = Gtk.Box(spacing=4, homogeneous=True)
+        for i in range(3):
+            b = self.tool("", "Use this word", lambda i=i: self.pick(i), "sugg")
+            if i == 0:
+                b.get_style_context().add_class("first")
+            self.sugg_btns.append(b)
+            sugg.pack_start(b, True, True, 0)
+        close = "\U000f0156"
+        if self.mode == "dock":
+            bar.pack_start(self.tool(f"{close}  Hide", "Hide the keyboard (Super + K)", self.hide), False, False, 0)
+            bar.pack_start(self.tool("\U000f05af  Float", "A small keyboard you can move", lambda: self.show("float")),
+                           False, False, 0)
+            bar.pack_start(sugg, True, True, 12)
+            bar.pack_start(self.tool("\U000f0785", "Emoji", self.emoji), False, False, 0)
+            bar.pack_start(self.tool("\U000f0147", "Clipboard", self.clipboard), False, False, 0)
+            bar.pack_start(self.lab("FR · AZERTY", "dim"), False, False, 8)
+            return bar
+        # floating: the bar is the handle
+        handle = Gtk.EventBox()
+        handle.set_tooltip_text("Drag to move · scroll to change how see-through it is")
+        handle.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        handle.connect("button-press-event", self.drag_start)
+        handle.connect("motion-notify-event", self.on_move)
+        handle.connect("button-release-event", lambda *_: self.save())
+        handle.connect("scroll-event", self.on_scroll)
+        bar.pack_start(self.lab("\U000f01d8", "grip"), False, False, 4)
+        bar.pack_start(sugg, True, True, 6)
+        bar.pack_start(self.tool("\U000f0785", "Emoji", self.emoji), False, False, 0)
+        bar.pack_start(self.tool("\U000f05b0  Dock", "Across the bottom of the screen", lambda: self.show("dock")),
+                       False, False, 0)
+        bar.pack_start(self.tool(close, "Hide the keyboard (Super + K)", self.hide), False, False, 0)
+        handle.add(bar)
+        return handle
+
+    def key_height(self):
+        if self.mode == "dock":
+            _sw, sh = self.screen()
+            return max(40, min(64, int(sh * 0.047)))
+        return max(34, int(self.fwidth * 0.075))
+
+    def fill_grid(self):
+        for c in self.grid_holder.get_children():
+            c.destroy()
+        self.keys = []
+        grid = Gtk.Grid(column_homogeneous=True, row_spacing=6, column_spacing=6)
+        kh = self.key_height()
+        for r, row in enumerate(LAYOUTS[(self.mode, self.layer)]):
+            col = 0
+            for spec in row:
+                span = int(spec[3] * 2)
+                b = Gtk.Button()
+                lb = Gtk.Label()
+                b.add(lb)
+                b.set_can_focus(False)
+                b.set_focus_on_click(False)
+                b.set_size_request(-1, kh)
+                ctx = b.get_style_context()
+                ctx.add_class("key")
+                kind, label, value = spec[0], spec[1], spec[2]
+                if kind != "ch" or len(label) > 1:
+                    ctx.add_class("fn")
+                if value == "Return":
+                    ctx.add_class("enter")
+                b.connect("clicked", self.on_click, spec)
+                if kind == "key" and value in REPEATS:
+                    b.connect("button-press-event", self.repeat_start, spec)
+                    b.connect("button-release-event", lambda *_: self.stop_repeat())
+                grid.attach(b, col, r, span, 1)
+                self.keys.append((b, lb, spec))
+                col += span
+        self.grid_holder.pack_start(grid, True, True, 0)
+        grid.show_all()
+        self.refresh_labels()
+
+    # -------------------------------------------------------------- labels
+    def upper(self):
+        return self.shift != self.caps          # Shift with Caps Lock on gives small letters
+
+    def char_for(self, c):
+        if len(c) != 1:
+            return c
+        if self.mode == "dock" and c in SHIFTED:          # the AZERTY keys with a second sign
+            return SHIFTED[c] if self.shift or (self.caps and c in DOCK_NUM_CHARS) else c
+        if c.lower() != c.upper():
+            return c.upper() if self.upper() else c
+        return c
+
+    def refresh_labels(self):
+        for b, lb, (kind, label, value, _u) in self.keys:
+            ctx = b.get_style_context()
+            if kind == "ch" and len(label) == 1:
+                shown = self.char_for(label)
+                if self.mode == "dock" and label in SHIFTED and SHIFTED[label] != label and shown == label:
+                    alt = GLib.markup_escape_text(SHIFTED[label])
+                    lb.set_markup(f'<span size="small" alpha="55%">{alt}</span>  {GLib.markup_escape_text(label)}')
+                else:
+                    lb.set_text(shown)
+            else:
+                lb.set_text(label)
+            if kind == "shift":
+                ctx.remove_class("on")
+                ctx.remove_class("lock")
+                if self.shift_lock:
+                    ctx.add_class("lock")
+                elif self.shift:
+                    ctx.add_class("on")
+            elif kind == "caps":
+                (ctx.add_class if self.caps else ctx.remove_class)("lock")
+            elif kind == "mod":
+                (ctx.add_class if value in self.mods else ctx.remove_class)("on")
+
+    # -------------------------------------------------------------- keys
+    def on_click(self, _b, spec):
+        if self.rep_fired:              # a held key already typed while it was down
+            self.rep_fired = False
+            return
+        self.press(spec)
+
+    def press(self, spec):
+        kind, label, value, _u = spec
+        if kind == "shift":
+            now = time.monotonic()
+            if self.shift_lock:
+                self.shift = self.shift_lock = False
+            elif self.shift and now - self.last_shift < 0.45:
+                self.shift_lock = True
+            else:
+                self.shift = not self.shift
+            self.last_shift = now
+        elif kind == "caps":
+            self.caps = not self.caps
+        elif kind == "mod":
+            self.mods ^= {value}
+        elif kind == "layer":
+            self.layer = "sym" if self.layer == "abc" else "abc"
+            self.fill_grid()
+            return
+        elif kind == "ch":
+            self.type_char(self.char_for(value) if value != " " else " ")
+            self.after_key()
+        elif kind == "key":
+            self.send_key(value)
+            self.after_key()
+        self.refresh_labels()
+
+    def after_key(self):
+        """One-shot Shift and Ctrl / Alt / Super let go after one key."""
+        if self.shift and not self.shift_lock:
+            self.shift = False
+        self.mods.clear()
+        self.refresh_labels()
+
+    def mod_args(self, extra=()):
+        mods = sorted(self.mods) + list(extra)
+        down = [a for m in mods for a in ("-M", m)]
+        up = [a for m in reversed(mods) for a in ("-m", m)]
+        return down, up
+
+    def type_char(self, ch):
+        if self.mods:                   # a shortcut such as Ctrl + C
+            down, up = self.mod_args(("shift",) if self.shift else ())
+            name = ch.lower() if ch.isalpha() else ch
+            self.sender.put(["wtype", *down, "-k", KEYSYMS.get(name, name), *up])
+            self.reset_word()
+            return
+        self.sender.put(["wtype", "-"], ch)
+        if ch.isalpha():
+            self.word += ch
+        else:
+            self.end_word()
+        self.update_suggestions()
+
+    def send_key(self, keysym):
+        down, up = self.mod_args(("shift",) if self.shift and keysym != "Return" else ())
+        self.sender.put(["wtype", *down, "-k", keysym, *up])
+        if keysym == "BackSpace" and not self.mods:
+            self.word = self.word[:-1]
+            self.update_suggestions()
+        elif keysym in ("Return", "Tab"):
+            self.end_word()
+        else:
+            self.reset_word()
+
+    # -------------------------------------------------------------- held keys repeat
+    def repeat_start(self, _b, e, spec):
+        if e.button != 1:
+            return False
+        self.stop_repeat()
+        self.rep_fired = False
+
+        def tick():
+            self.rep_fired = True
+            self.press(spec)
+            self.rep = GLib.timeout_add(55, tick)
+            return False
+        self.rep = GLib.timeout_add(420, tick)
+        return False
+
+    def stop_repeat(self):
+        if self.rep:
+            GLib.source_remove(self.rep)
+            self.rep = None
+
+    # -------------------------------------------------------------- words
+    def end_word(self):
+        if self.word:
+            self.words.learn(self.word)
+        self.reset_word()
+
+    def reset_word(self):
+        self.word = ""
+        self.update_suggestions()
+
+    def update_suggestions(self):
+        found = self.words.suggest(self.word) if self.word else []
+        for i, b in enumerate(self.sugg_btns):
+            b.get_child().set_text(found[i] if i < len(found) else "")
+            b.set_sensitive(i < len(found))
+        self.found = found
+
+    def pick(self, i):
+        found = self.found
+        if i >= len(found):
+            return
+        word = found[i]
+        n = len(self.word)
+        if n:
+            self.sender.put(["wtype", *(a for _ in range(n) for a in ("-k", "BackSpace"))])
+        self.sender.put(["wtype", "-"], word + " ")
+        self.words.learn(word)
+        if self.shift and not self.shift_lock:
+            self.shift = False
+        self.reset_word()
+        self.refresh_labels()
+
+    # -------------------------------------------------------------- extras
+    def emoji(self):
+        self.open_over(["python3", str(SCRIPTS / "palette.py"), "--query", ":"])
+
+    def clipboard(self):
+        self.open_over(["python3", str(SCRIPTS / "clipboard.py")])
+
+    def open_over(self, argv):
+        """Open another panel, then come back on top of it so you can still type into it."""
+        subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def raise_again():
+            if self.visible and self.win is not None:
+                self.win.hide()
+                self.win.show_all()
+                self.refresh_labels()
+            return False
+        GLib.timeout_add(650, raise_again)
+
+    # -------------------------------------------------------------- moving / resizing (floating)
+    def drag_start(self, _w, e):
+        if e.button == 1:
+            self.press_xy = (e.x, e.y)
+        return False
+
+    def on_move(self, _w, e):
+        if not (e.state & Gdk.ModifierType.BUTTON1_MASK) or not GtkLayerShell:
+            return False
+        px, py = self.press_xy
+        # the window moves under the pointer: each step only adds how far it got from the grab point
+        self.fx = max(0, int(self.fx + e.x - px))
+        self.fy = max(0, int(self.fy + e.y - py))
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, self.fx)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, self.fy)
+        return True
+
+    def on_resize(self, _w, e):
+        if not (e.state & Gdk.ModifierType.BUTTON1_MASK):
+            return False
+        px, _py = self.press_xy
+        sw, _sh = self.screen()
+        new = max(360, min(sw - 20, int(self.fwidth + e.x - px)))
+        if abs(new - self.fwidth) < 4:
+            return True
+        self.fwidth = new
+        self.root.set_size_request(new, -1)
+        kh = self.key_height()
+        for b, _lb, _s in self.keys:
+            b.set_size_request(-1, kh)
+        self.win.resize(1, 1)           # let it shrink as well as grow
+        return True
+
+    def on_scroll(self, _w, e):
+        d = 0
+        if e.direction == Gdk.ScrollDirection.UP:
+            d = 0.05
+        elif e.direction == Gdk.ScrollDirection.DOWN:
+            d = -0.05
+        elif e.direction == Gdk.ScrollDirection.SMOOTH:
+            d = -0.05 if e.delta_y > 0 else (0.05 if e.delta_y < 0 else 0)
+        self.opacity = max(0.35, min(1.0, self.opacity + d))
+        self.root.set_opacity(self.opacity)
+        self.save()
+        return True
+
+
+DOCK_NUM_CHARS = set("²&é\"'(-è_çà)=")
+# wtype -k takes key names: the ones a shortcut on a punctuation key needs
+KEYSYMS = {" ": "space", ",": "comma", ".": "period", ";": "semicolon", ":": "colon", "!": "exclam",
+           "-": "minus", "+": "plus", "=": "equal", "/": "slash", "*": "asterisk", "'": "apostrophe",
+           "&": "ampersand", "(": "parenleft", ")": "parenright", "<": "less", ">": "greater",
+           "$": "dollar", "_": "underscore", '"': "quotedbl", "@": "at", "#": "numbersign"}
+
+
+def main():
+    # here only when no keyboard is running yet (see _signal_running): become the one that stays
+    DAEMON_PID.write_text(str(os.getpid()))
+    try:
+        GLib.set_prgname("vkbd")
+        kb = Keyboard()
+
+        def on_usr1():
+            try:
+                want = REQUEST.read_text().strip()
+            except OSError:
+                want = ""
+            kb.request(want)
+            return True
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_usr1)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (Gtk.main_quit(), False)[1])
+        if "--daemon" not in sys.argv:
+            kb.request(next((a for a in sys.argv[1:] if a in MODES), ""))
+        Gtk.main()
+    finally:
+        try:
+            if DAEMON_PID.read_text().strip() == str(os.getpid()):
+                DAEMON_PID.unlink()
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
