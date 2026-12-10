@@ -22,6 +22,8 @@ wfrench|French word suggestions on the on-screen keyboard
 python3-gi|the dotfiles' own apps (Settings, quick panel, keyboard...)
 gir1.2-gtklayershell-0.1|the dotfiles' panels and menus
 power-profiles-daemon|power profiles (battery saver / performance)
+qrencode|Share Wi-Fi shows your network as a QR code with it
+udiskie|USB sticks open by themselves (and the Open / Eject pill)
 EOF
 
 # the system language: its word list and its text reading

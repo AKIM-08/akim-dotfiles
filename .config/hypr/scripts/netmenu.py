@@ -4,6 +4,7 @@
     netmenu.py wifi        popover under the bar: switch, your network, the others; a locked one
                            asks for its password in its own row. "Radar" switches view.
     netmenu.py wifi-radar  networks as dots around you, nearer the middle when stronger
+    netmenu.py wifi-share  your network as a QR code: a phone's camera joins it (needs qrencode)
     netmenu.py bt          popover: switch, connected devices with battery, paired ones;
                            "All devices" and "Search" switch view
     netmenu.py bt-cards    a card per device with a battery ring; "Add a device" searches
@@ -44,7 +45,7 @@ NERD = '"JetBrainsMono Nerd Font"'
 G = {"wifi": "\U000f05a9", "bt": "\U000f00af", "lock": "\U000f033e", "check": "\U000f012c", "radar": "\U000f0437",
      "search": "\U000f0349", "gear": "\U000f0493", "back": "\U000f004d", "plus": "\U000f0415", "off": "\U000f05aa",
      "headset": "\U000f02cb", "speaker": "\U000f04c3", "mouse": "\U000f037d", "keyboard": "\U000f030c",
-     "phone": "\U000f03f2", "laptop": "\U000f0322", "gamepad": "\U000f02b4", "watch": "\U000f0589"}
+     "phone": "\U000f03f2", "qr": "\U000f0432", "copy": "\U000f018f", "eye": "\U000f0208", "laptop": "\U000f0322", "gamepad": "\U000f02b4", "watch": "\U000f0589"}
 SIGNAL = ["\U000f092f", "\U000f091f", "\U000f0922", "\U000f0925", "\U000f0928"]
 
 
@@ -166,6 +167,38 @@ def wifi_state(rescan=False):
     return st
 
 
+def wifi_secret():
+    """The network in use: its name, whether it has a password, the password, and the QR text."""
+    name = ""
+    for line in run(["nmcli", "-t", "-f", "NAME,TYPE", "con", "show", "--active"]).splitlines():
+        f = nm_fields(line)
+        if len(f) >= 2 and f[1].endswith("wireless"):
+            name = f[0]
+            break
+    if not name:
+        return None
+    ssid = run(["nmcli", "-g", "802-11-wireless.ssid", "con", "show", name]).strip() or name
+    mgmt = run(["nmcli", "-g", "802-11-wireless-security.key-mgmt", "con", "show", name]).strip()
+    pw = run(["nmcli", "-s", "-g", "802-11-wireless-security.psk", "con", "show", name]).strip()
+    secure = mgmt not in ("", "none")
+
+    def esc(t):
+        return "".join("\\" + c if c in '\\;,:"' else c for c in t)
+    kind = "WPA" if secure else "nopass"
+    qr = f"WIFI:T:{kind};S:{esc(ssid)};" + (f"P:{esc(pw)};" if secure and pw else "") + ";"
+    return {"ssid": ssid, "secure": secure, "password": pw, "qr": qr}
+
+
+def qr_png(text):
+    if not have("qrencode"):
+        return None
+    try:
+        return subprocess.run(["qrencode", "-t", "PNG", "-s", "7", "-m", "1", "-o", "-", text],
+                              capture_output=True, timeout=5).stdout or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 # ------------------------------------------------------------------------------ Bluetooth (bluetoothctl)
 def bt_icon(icon):
     return {"audio-headset": "headset", "audio-headphones": "headset", "audio-card": "speaker", "input-mouse": "mouse",
@@ -278,6 +311,8 @@ class NetMenu(Gtk.Window):
         .addcard {{ border-style: dashed; background: {rgba(b, .5)}; }}
         .hint {{ color: {rgba(f, .7)}; font-size: 12px; }}
         .card {{ background: {rgba(b, .93)}; border: 1px solid {rgba(f, .14)}; border-radius: 16px; padding: 12px; }}
+        .qr {{ background: #ffffff; border-radius: 16px; padding: 12px; }}
+        .pw {{ font-family: "JetBrains Mono", monospace; font-size: 15px; }}
         """
         prov = Gtk.CssProvider()
         prov.load_from_data(css.encode())
@@ -294,12 +329,13 @@ class NetMenu(Gtk.Window):
             self.backdrop.remove(self.child)
         self.view = view
         ctx = self.backdrop.get_style_context()
-        popover = view in ("wifi", "bt")
+        popover = view in ("wifi", "bt", "wifi-share")
         ctx.remove_class("dim" if popover else "clear")
         ctx.add_class("clear" if popover else "dim")
         holder = Gtk.EventBox()
         holder.connect("button-press-event", lambda *_: True)
-        content = {"wifi": self.wifi_popover, "wifi-radar": self.wifi_radar, "bt": self.bt_popover,
+        content = {"wifi": self.wifi_popover, "wifi-radar": self.wifi_radar, "wifi-share": self.wifi_share,
+                   "bt": self.bt_popover,
                    "bt-cards": self.bt_cards, "bt-radar": self.bt_radar}[view]()
         if popover:
             self.place_popover(holder)
@@ -338,9 +374,9 @@ class NetMenu(Gtk.Window):
         if k == Gdk.KEY_Escape:
             Gtk.main_quit()
             return True
-        if k == Gdk.KEY_BackSpace and self.view in ("wifi-radar", "bt-cards", "bt-radar"):
+        if k == Gdk.KEY_BackSpace and self.view in ("wifi-radar", "wifi-share", "bt-cards", "bt-radar"):
             if not isinstance(self.get_focus(), Gtk.Entry):
-                self.switch("wifi" if self.view == "wifi-radar" else "bt")
+                self.switch("wifi" if self.view.startswith("wifi") else "bt")
                 return True
         if self.view == "bt-cards" and hasattr(self, "cards"):
             kids = self.cards.get_children()
@@ -445,6 +481,7 @@ class NetMenu(Gtk.Window):
             texts.pack_start(lab(f"Connected · {cur['band']} · {cur['rate']}", "sub"), False, False, 0)
             row.pack_start(texts, True, True, 0)
             row.pack_end(pill("Disconnect", self.wifi_disconnect), False, False, 0)
+            row.pack_end(pill("Share", lambda: self.switch("wifi-share"), glyph=G["qr"]), False, False, 0)
             self.wifi_current.pack_start(row, True, True, 0)
         for r in self.wifi_list.get_children():
             self.wifi_list.remove(r)
@@ -537,6 +574,91 @@ class NetMenu(Gtk.Window):
         iface = (self.wifi or {}).get("iface")
         if iface:
             in_thread(lambda: run(["nmcli", "dev", "disconnect", iface]), lambda _r: self.load_wifi())
+
+    # -------------------------------------------------------------- share (QR code)
+    def wifi_share(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.get_style_context().add_class("popover")
+        box.set_size_request(320, -1)
+        head = Gtk.Box(spacing=8)
+        head.pack_start(pill("Back", lambda: self.switch("wifi"), glyph=G["back"]), False, False, 0)
+        head.pack_start(lab("Share Wi-Fi", "title"), True, True, 0)
+        box.pack_start(head, False, False, 0)
+        self.share_qr = Gtk.Box()
+        self.share_qr.set_halign(Gtk.Align.CENTER)
+        self.share_qr.pack_start(lab("…", "sub", xalign=0.5), False, False, 0)
+        box.pack_start(self.share_qr, False, False, 4)
+        self.share_name = lab("", "title", xalign=0.5, ellipsize=True)
+        self.share_hint = lab("Point the phone's camera at it to join", "sub", xalign=0.5)
+        self.share_hint.set_line_wrap(True)
+        self.share_pw = lab("", "pw", xalign=0.5)
+        self.share_pw.set_selectable(True)
+        self.share_pw.set_no_show_all(True)
+        for w in (self.share_name, self.share_hint, self.share_pw):
+            box.pack_start(w, False, False, 0)
+        btns = Gtk.Box(spacing=8)
+        btns.set_halign(Gtk.Align.CENTER)
+        self.share_show = pill("Show the password", self.share_toggle_pw, glyph=G["eye"])
+        btns.pack_start(self.share_show, False, False, 0)
+        btns.pack_start(pill("Copy it", self.share_copy, glyph=G["copy"]), False, False, 0)
+        box.pack_start(btns, False, False, 4)
+        self.share = None
+        in_thread(wifi_secret, self.show_share)
+        return box
+
+    def show_share(self, sec):
+        if self.view != "wifi-share":
+            return
+        for c in self.share_qr.get_children():
+            self.share_qr.remove(c)
+        self.share = sec
+        if not sec:
+            self.share_name.set_text("Not connected")
+            self.share_hint.set_text("Connect to a Wi-Fi network first")
+            return
+        self.share_name.set_text(sec["ssid"])
+        png = qr_png(sec["qr"])
+        if png is None:
+            self.share_qr.pack_start(lab("The QR code needs qrencode:\nsudo apt install qrencode", "sub", xalign=0.5),
+                                     False, False, 0)
+        else:
+            from gi.repository import GdkPixbuf
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(png)
+            loader.close()
+            img = Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
+            frame = Gtk.Box()
+            frame.get_style_context().add_class("qr")
+            frame.add(img)
+            self.share_qr.pack_start(frame, False, False, 0)
+        if not sec["password"] and sec["secure"]:
+            self.share_hint.set_text("The password couldn't be read (saved for all users?): type it on the phone")
+        elif not sec["secure"]:
+            self.share_hint.set_text("An open network: the phone joins without a password")
+        self.share_qr.show_all()
+
+    def share_toggle_pw(self):
+        if not self.share or not self.share["password"]:
+            return
+        show = not self.share_pw.get_visible()
+        self.share_pw.set_text(self.share["password"])
+        self.share_pw.set_visible(show)
+        self.share_show.get_child().get_children()[-1].set_text("Hide the password" if show else "Show the password")
+
+    def share_copy(self):
+        if self.share and self.share["password"] and have("wl-copy"):
+            pw = self.share["password"]
+            subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE, text=True).communicate(pw)
+            notify("Wi-Fi", "Password copied")
+
+            def forget():
+                # a password doesn't belong in the clipboard history (Super + V): take it out again
+                time.sleep(0.8)
+                for line in run(["cliphist", "list"]).splitlines()[:5]:
+                    if line.split("\t", 1)[-1] == pw:
+                        subprocess.run(["cliphist", "delete"], input=line + "\n", text=True, capture_output=True)
+            if have("cliphist"):
+                threading.Thread(target=forget, daemon=True).start()
 
     def wifi_settings(self):
         Gtk.main_quit()
@@ -1009,7 +1131,7 @@ class NetMenu(Gtk.Window):
 
 def main():
     view = sys.argv[1] if len(sys.argv) > 1 else "wifi"
-    if view not in ("wifi", "wifi-radar", "bt", "bt-cards", "bt-radar"):
+    if view not in ("wifi", "wifi-radar", "wifi-share", "bt", "bt-cards", "bt-radar"):
         print(__doc__, file=sys.stderr)
         return 2
     family = "wifi" if view.startswith("wifi") else "bt"

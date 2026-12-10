@@ -89,6 +89,7 @@ ACTIONS = [
     ("Focus for 50 minutes", "focus 50 pomodoro timer work concentrate", "\U000f051b", f"python3 {S}/focus.py start 50", False),
     ("Focus timer", "focus pomodoro timer pause stop", "\U000f051b", f"python3 {S}/focus.py panel", False),
     ("Stop focusing", "focus stop timer pomodoro", "\U000f051b", f"python3 {S}/focus.py stop", False),
+    ("Share Wi-Fi", "wifi share qr code password phone network", "\U000f0432", f"python3 {S}/netmenu.py wifi-share", False),
     ("Calendar and weather", "calendar date weather month sun", "\U000f00ed", f"python3 {S}/datepanel.py", False),
     ("Quick panel", "wifi bluetooth volume brightness", "\U000f0493", f"python3 {S}/quickpanel.py", False),
     ("Notifications", "notification center swaync", "\U000f009a", "swaync-client -t -sw", False),

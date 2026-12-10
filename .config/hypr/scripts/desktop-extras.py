@@ -6,6 +6,9 @@
                           the same pill tells Caps Lock, a keyboard layout switch, the power
                           profile, and Bluetooth headphones connecting (with their battery, and
                           a warning at 20% and 10%)
+    USB sticks            plugged in: a pill with Open and Eject; Eject finishes the copying
+                          (with a bar), then says when it's safe to unplug; a warning if one is
+                          pulled out while files were still being written
     desktop widgets       a big clock, the date, the song playing and a calendar drawn on the
                           wallpaper, under the windows
     window overview       Alt + Tab: every window as a picture (overview.py, shown from here so
@@ -486,6 +489,258 @@ def osd_reader(on_line):
             GLib.idle_add(on_line, line.split())
 
 
+# ------------------------------------------------------------------------------ USB pill
+class UsbPill(Gtk.Window):
+    """Like the volume pill, a little higher, with buttons (it takes clicks)."""
+
+    def __init__(self, extras):
+        super().__init__()
+        self.extras = extras
+        layer(self, "desktop-osd", GtkLayerShell.Layer.OVERLAY, (GtkLayerShell.Edge.BOTTOM,))
+        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 150)
+        self.ev = Gtk.EventBox()
+        self.ev.set_visible_window(False)
+        self.ev.connect("enter-notify-event", lambda *_: self.hold(True))
+        self.ev.connect("leave-notify-event", lambda *_: self.hold(False))
+        self.pill = Gtk.Box(spacing=12)
+        self.pill.get_style_context().add_class("osd")
+        self.icon = Gtk.Label()
+        self.icon.get_style_context().add_class("osd-icon")
+        self.title = Gtk.Label(xalign=0)
+        self.title.get_style_context().add_class("osd-value")
+        self.sub = Gtk.Label(xalign=0)
+        self.sub.get_style_context().add_class("usb-sub")
+        self.bar = Gtk.LevelBar()
+        self.bar.set_min_value(0)
+        self.bar.set_max_value(1)
+        self.bar.set_size_request(120, 8)
+        self.bar.set_valign(Gtk.Align.CENTER)
+        self.buttons = Gtk.Box(spacing=6)
+        for w in (self.icon, self.title, self.bar, self.sub, self.buttons):
+            self.pill.pack_start(w, False, False, 0)
+        self.ev.add(self.pill)
+        self.add(self.ev)
+        self.connect("size-allocate", lambda *_: click_through(self, self.ev))
+        self.timer = 0
+        self.hovered = False
+
+    def show_pill(self, icon, title, sub="", buttons=(), level=None, secs=6.0, warn=False):
+        self.icon.set_text(icon)
+        self.title.set_text(title)
+        self.sub.set_text(sub)
+        for c in self.buttons.get_children():
+            c.destroy()
+        for text, action, main in buttons:
+            b = Gtk.Button(label=text)
+            b.get_style_context().add_class("usb-btn")
+            if main:
+                b.get_style_context().add_class("main")
+            b.connect("clicked", lambda _b, a=action: a())
+            self.buttons.pack_start(b, False, False, 0)
+        (self.pill.get_style_context().add_class if warn else self.pill.get_style_context().remove_class)("warn")
+        self.show_all()
+        self.bar.set_visible(level is not None)
+        if level is not None:
+            self.bar.set_value(max(0.0, min(1.0, level)))
+        self.sub.set_visible(bool(sub))
+        self.buttons.set_visible(bool(buttons))
+        self.secs = secs
+        self.restart_timer()
+
+    def restart_timer(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if self.secs and not self.hovered:
+            self.timer = GLib.timeout_add(int(self.secs * 1000), self.done)
+
+    def hold(self, on):
+        self.hovered = on
+        if on and self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        elif not on:
+            self.secs = min(self.secs or 0, 2.5) or 0
+            self.restart_timer()
+        return False
+
+    def done(self):
+        self.timer = 0
+        self.hide()
+        return False
+
+
+class Usb:
+    """USB sticks and drives through UDisks2 (system bus): mounted -> pill; Eject; pulled out."""
+
+    ICON, DONE, WARN, BUSY = "\U000f0553", "\U000f012c", "\U000f0026", "\U000f01da"
+
+    def __init__(self, extras):
+        self.extras = extras
+        self.pill = UsbPill(extras)
+        self.mounted = {}               # block object path -> info
+        self.ejecting = set()
+        try:
+            from gi.repository import Gio
+            self.Gio = Gio
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except Exception:              # noqa: BLE001
+            self.bus = None
+            return
+        self.bus.signal_subscribe("org.freedesktop.UDisks2", "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                  None, "org.freedesktop.UDisks2.Filesystem", 0, self.on_props)
+        self.bus.signal_subscribe("org.freedesktop.UDisks2", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+                                  "/org/freedesktop/UDisks2", None, 0, self.on_removed)
+        # already mounted at start: known, but no pill
+        for path, info in self.removable_mounts().items():
+            self.mounted[path] = info
+
+    def get(self, path, iface, prop):
+        try:
+            v = self.bus.call_sync("org.freedesktop.UDisks2", path, "org.freedesktop.DBus.Properties", "Get",
+                                   GLib.Variant("(ss)", (iface, prop)), None, 0, 2000, None)
+            return v.unpack()[0]
+        except Exception:              # noqa: BLE001
+            return None
+
+    @staticmethod
+    def text(ay):
+        return bytes(ay or b"").rstrip(b"\0").decode(errors="replace") if not isinstance(ay, str) else ay
+
+    def info(self, path, mounts):
+        """A removable drive's partition: name, size, where it is mounted; None for internal disks."""
+        if self.get(path, "org.freedesktop.UDisks2.Block", "HintIgnore") or \
+                self.get(path, "org.freedesktop.UDisks2.Block", "HintSystem"):
+            return None
+        drive = self.get(path, "org.freedesktop.UDisks2.Block", "Drive") or "/"
+        if drive == "/":
+            return None
+        bus = self.get(drive, "org.freedesktop.UDisks2.Drive", "ConnectionBus") or ""
+        removable = self.get(drive, "org.freedesktop.UDisks2.Drive", "Removable")
+        if bus not in ("usb", "sdio") and not removable:
+            return None
+        label = self.get(path, "org.freedesktop.UDisks2.Block", "IdLabel") or \
+            (self.get(drive, "org.freedesktop.UDisks2.Drive", "Vendor") or "").strip() or \
+            (self.get(drive, "org.freedesktop.UDisks2.Drive", "Model") or "USB drive").strip()
+        size = self.get(path, "org.freedesktop.UDisks2.Block", "Size") or 0
+        return {"label": label, "size": size, "mount": self.text(mounts[0]), "drive": drive,
+                "device": self.text(self.get(path, "org.freedesktop.UDisks2.Block", "Device"))}
+
+    def removable_mounts(self):
+        out = {}
+        if not self.bus:
+            return out
+        try:
+            v = self.bus.call_sync("org.freedesktop.UDisks2", "/org/freedesktop/UDisks2",
+                                   "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None, None, 0, 3000, None)
+            for path, ifaces in v.unpack()[0].items():
+                fs = ifaces.get("org.freedesktop.UDisks2.Filesystem")
+                if fs and fs.get("MountPoints"):
+                    i = self.info(path, fs["MountPoints"])
+                    if i:
+                        out[path] = i
+        except Exception:              # noqa: BLE001
+            pass
+        return out
+
+    def on_props(self, _bus, _sender, path, _iface, _signal, params):
+        _i, changed, _gone = params.unpack()
+        if "MountPoints" not in changed:
+            return
+        mounts = changed["MountPoints"]
+        if mounts and path not in self.mounted:
+            i = self.info(path, mounts)
+            if i:
+                self.mounted[path] = i
+                self.show_mounted(path)
+        elif not mounts and path in self.mounted and path not in self.ejecting:
+            self.mounted.pop(path, None)          # unmounted some other way (Files, udiskie)
+
+    def on_removed(self, _bus, _sender, _path, _iface, _signal, params):
+        obj, ifaces = params.unpack()
+        if "org.freedesktop.UDisks2.Block" not in ifaces or obj not in self.mounted:
+            return
+        info = self.mounted.pop(obj)
+        if obj in self.ejecting:
+            self.ejecting.discard(obj)
+            return
+        if pending_writes() > 4 * 1024 * 1024:
+            self.pill.show_pill(self.WARN, "Unplugged while copying",
+                                f"plug {info['label']} back in: the last files may be missing", secs=8, warn=True)
+
+    def show_mounted(self, path):
+        i = self.mounted[path]
+        free = ""
+        try:
+            st = os.statvfs(i["mount"])
+            free = f"{human(st.f_bavail * st.f_frsize)} free"
+        except OSError:
+            pass
+        self.pill.show_pill(self.ICON, f"{i['label']} · {human(i['size'])}", free,
+                            [("Open", lambda: self.open(path), True), ("Eject", lambda: self.eject(path), False)], secs=7)
+
+    def open(self, path):
+        i = self.mounted.get(path)
+        if i:
+            subprocess.Popen(["xdg-open", i["mount"]], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.pill.done()
+
+    def eject(self, path):
+        i = self.mounted.get(path)
+        if not i:
+            return
+        self.ejecting.add(path)
+        start = max(pending_writes(), 1)
+        state = {"done": None}
+        self.pill.show_pill(self.BUSY, f"Finishing the copying to {i['label']}", "don't unplug yet", level=0.0, secs=0)
+
+        def work():
+            r = subprocess.run(["udisksctl", "unmount", "-b", i["device"]], capture_output=True, text=True, timeout=600)
+            if r.returncode == 0:
+                obj = i["drive"].replace("/org/freedesktop/UDisks2/", "")
+                subprocess.run(["udisksctl", "power-off", "-p", obj], capture_output=True, text=True, timeout=60)
+            state["done"] = (r.returncode, (r.stderr or "").strip())
+
+        def tick():
+            if state["done"] is None:
+                self.pill.bar.set_value(max(0.02, min(0.98, 1 - pending_writes() / start)))
+                return True
+            code, err = state["done"]
+            if code == 0:
+                self.pill.show_pill(self.DONE, "Safe to unplug", f"{i['label']} is ejected", secs=4)
+            else:
+                self.ejecting.discard(path)
+                busy = "busy" in err.lower()
+                self.pill.show_pill(self.WARN, f"{i['label']} is still in use" if busy else "Couldn't eject",
+                                    "close the files and folders open on it" if busy else err[:80],
+                                    [("Try again", lambda: self.eject(path), True)], secs=8, warn=True)
+            return False
+        threading.Thread(target=work, daemon=True).start()
+        GLib.timeout_add(300, tick)
+
+
+def pending_writes():
+    """Bytes still waiting to be written to disks (Dirty + Writeback in /proc/meminfo)."""
+    total = 0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith(("Dirty:", "Writeback:")):
+                total += int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return total
+
+
+def human(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return f"{n:.0f} {unit}" if n >= 10 or unit == "B" else f"{n:.1f} {unit}"
+        n /= 1000
+    return ""
+
+
 # ------------------------------------------------------------------------------ the program
 class Extras:
     def __init__(self):
@@ -512,6 +767,7 @@ class Extras:
         self.layout = None
         self.power = power_profile()
         self.watch_headphones()
+        self.usb = Usb(self)
         # screens: put a connected screen where it was chosen (e.g. "only the other one")
         subprocess.Popen(["python3", str(SCRIPTS / "screens.py"), "restore"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -527,6 +783,17 @@ class Extras:
         .osd {{ background: {rgba(b, .88)}; border: 1px solid {rgba(f, .12)}; border-radius: 999px; padding: 12px 22px; }}
         .osd-icon {{ font-family: "JetBrainsMono Nerd Font"; font-size: 20px; color: {a}; }}
         .osd-value {{ font-weight: 700; font-size: 14px; }}
+        .osd.warn {{ border-color: rgba(255,107,107,.6); }}
+        .osd.warn .osd-icon {{ color: #ff8a80; }}
+        .usb-sub {{ color: {rgba(f, .62)}; font-size: 12px; }}
+        .usb-btn {{ background: {rgba(f, .10)}; background-image: none; border: none; box-shadow: none;
+                    border-radius: 99px; padding: 6px 14px; min-height: 0; }}
+        .usb-btn:hover {{ background: {rgba(f, .18)}; }}
+        .usb-btn.main {{ background: {a}; }}
+        .usb-btn.main label {{ color: {ink(a)}; font-weight: 700; }}
+        .osd levelbar trough {{ background: {rgba(f, .16)}; border: none; border-radius: 9px; min-height: 8px; padding: 0; }}
+        .osd levelbar block.filled {{ background: {a}; border-radius: 9px; border: none; }}
+        .osd levelbar block.empty {{ background: transparent; border: none; }}
         .big {{ font-size: 20px; font-weight: 800; }}
         .sub {{ font-size: 13px; color: {rgba(f, .65)}; }}
         .low .big {{ color: #ff6b6b; }}
