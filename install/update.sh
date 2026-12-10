@@ -225,13 +225,26 @@ while IFS=$'\t' read -r status path rest; do
     done
 done < <(git diff --name-status -M "$old" "$new")
 
+# Files of the repo that never arrived (an update that was cut short, or skipped): copied too
+missing=()
+while IFS= read -r f; do
+    dest=$(target_of "$f")
+    [ -n "$dest" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ] || continue
+    is_state "${f#.config/}" && continue
+    mkdir -p "$(dirname "$dest")"
+    cp "$f" "$dest" || continue
+    case "$dest" in *.sh|*.py) chmod +x "$dest" ;; esac
+    missing+=("$f")
+done < <(git ls-files .config)
+
 step "Updated ${#copied[@]} file(s)"
 for f in "${copied[@]}"; do say "  ${D}·${N} $f"; done
+for f in "${missing[@]}"; do say "  ${D}· was missing:${N} $f"; done
 for f in "${removed[@]}"; do say "  ${D}· removed${N} $f"; done
 for f in "${skipped[@]}"; do say "  ${D}· kept your${N} $f"; done
 for f in "${kept[@]}"; do warn "$f is gone from the repo but you changed it, so it was kept"; done
 
-changed() { local p; for p in "${copied[@]}" "${removed[@]}"; do [[ "$p" == *$1* ]] && return 0; done; return 1; }
+changed() { local p; for p in "${copied[@]}" "${removed[@]}" "${missing[@]}"; do [[ "$p" == *$1* ]] && return 0; done; return 1; }
 
 # --------------------------------------------------------------------------- restart what needs it
 running() { pgrep -f "$1" >/dev/null 2>&1; }
