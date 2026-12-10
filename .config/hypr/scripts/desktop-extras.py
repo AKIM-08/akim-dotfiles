@@ -579,6 +579,7 @@ class Usb:
         self.extras = extras
         self.pill = UsbPill(extras)
         self.mounted = {}               # block object path -> info
+        self.unmounted = {}             # unmounted but still plugged in (Files, udiskie)
         self.ejecting = set()
         try:
             from gi.repository import Gio
@@ -654,11 +655,17 @@ class Usb:
                 self.mounted[path] = i
                 self.show_mounted(path)
         elif not mounts and path in self.mounted and path not in self.ejecting:
-            self.mounted.pop(path, None)          # unmounted some other way (Files, udiskie)
+            self.unmounted[path] = self.mounted.pop(path)   # unmounted some other way (Files, udiskie)
 
     def on_removed(self, _bus, _sender, _path, _iface, _signal, params):
         obj, ifaces = params.unpack()
-        if "org.freedesktop.UDisks2.Block" not in ifaces or obj not in self.mounted:
+        if "org.freedesktop.UDisks2.Block" not in ifaces:
+            return
+        if obj in self.unmounted:
+            info = self.unmounted.pop(obj)
+            self.pill.show_pill(self.ICON, f"{info['label']} removed", "", secs=3)
+            return
+        if obj not in self.mounted:
             return
         info = self.mounted.pop(obj)
         if obj in self.ejecting:
@@ -667,6 +674,8 @@ class Usb:
         if pending_writes() > 4 * 1024 * 1024:
             self.pill.show_pill(self.WARN, "Unplugged while copying",
                                 f"plug {info['label']} back in: the last files may be missing", secs=8, warn=True)
+        else:
+            self.pill.show_pill(self.ICON, f"{info['label']} removed", "eject it first next time, to be safe", secs=4)
 
     def show_mounted(self, path):
         i = self.mounted[path]

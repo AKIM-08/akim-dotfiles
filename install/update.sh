@@ -266,6 +266,14 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         done
         restarted+=("clipboard")
     fi
+    if changed .config/udiskie/config.yml || pgrep -af "udiskie" | grep -qv -- "--no-notify"; then
+        # USB sticks: restart udiskie so its own pop-ups stop (desktop-extras shows the pill)
+        if pgrep -x udiskie >/dev/null && command -v udiskie >/dev/null; then
+            pkill -x udiskie 2>/dev/null
+            sleep 0.3
+            setsid -f udiskie --tray --no-notify >/dev/null 2>&1
+        fi
+    fi
     if changed scripts/sysmon.py; then
         # the monitor stays loaded: start the new version (hidden)
         pkill -INT -f "scripts/sysmon.py" 2>/dev/null

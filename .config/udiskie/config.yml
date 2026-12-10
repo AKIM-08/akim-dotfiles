@@ -1,0 +1,5 @@
+# udiskie mounts USB sticks by itself. Its own pop-ups stay off: desktop-extras shows a pill at
+# the bottom instead (Open / Eject, and when a stick is removed).
+program_options:
+  automount: true
+  notify: false
