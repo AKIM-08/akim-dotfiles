@@ -177,7 +177,11 @@ def single(name):
     """One window of this kind at a time: a running one is closed (returns True if there was one)."""
     pid_file = RUN / f"capture-{name}.pid"
     try:
-        os.kill(int(pid_file.read_text().strip()), signal.SIGTERM)
+        pid = int(pid_file.read_text().strip())
+        # a pid left from a crash may belong to another program by now: only ours is closed
+        if b"capture.py" not in Path(f"/proc/{pid}/cmdline").read_bytes():
+            raise ValueError
+        os.kill(pid, signal.SIGTERM)
         pid_file.unlink(missing_ok=True)
         return True
     except (OSError, ValueError):

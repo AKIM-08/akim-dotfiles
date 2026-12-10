@@ -290,6 +290,7 @@ if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
         # the clipboard stays loaded: start the new version (hidden) instead of keeping the old one
         pkill -INT -f "scripts/clipboard.py" 2>/dev/null     # INT quits even when it is open
         sleep 0.3
+        pkill -KILL -f "scripts/clipboard.py" 2>/dev/null    # one that was stuck
         setsid -f python3 "$HOME/.config/hypr/scripts/clipboard.py" --daemon >/dev/null 2>&1
     fi
     if changed scripts/theme-mode.sh || changed scripts/suntimes.py; then

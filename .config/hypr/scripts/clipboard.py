@@ -24,15 +24,40 @@ from pathlib import Path
 
 
 def _signal_running():
-    """Show / hide the running clipboard, before the slow GTK imports. True when there is one."""
+    """Show / hide the running clipboard, before the slow GTK imports. True when there is one.
+
+    The running one answers by touching clipboard-ack; one that doesn't answer within a second is
+    stuck: it is killed and this launch becomes the new one."""
+    import time as _t
+    run = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+    ack = run / "clipboard-ack"
     try:
-        pid = int((Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "clipboard-daemon.pid").read_text().strip())
-        if b"clipboard.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
-            os.kill(pid, signal.SIGUSR1)
-            return True
+        pid = int((run / "clipboard-daemon.pid").read_text().strip())
+        if b"clipboard.py" not in Path(f"/proc/{pid}/cmdline").read_bytes():
+            return False
+        before = ack.stat().st_mtime_ns if ack.exists() else 0
+        os.kill(pid, signal.SIGUSR1)
+        for _ in range(20):
+            _t.sleep(0.05)
+            if ack.exists() and ack.stat().st_mtime_ns != before:
+                return True
+        os.kill(pid, signal.SIGKILL)
     except (OSError, ValueError):
         pass
     return False
+
+
+def _log_errors():
+    """Errors go to ~/.cache/akim-dotfiles/clipboard.log (a key binding has no terminal)."""
+    if sys.stderr is None or not sys.stderr.isatty():
+        try:
+            log = Path.home() / ".cache" / "akim-dotfiles" / "clipboard.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            if log.exists() and log.stat().st_size > 200_000:
+                log.unlink()
+            sys.stderr = open(log, "a", buffering=1, encoding="utf-8")
+        except OSError:
+            pass
 
 
 if __name__ == "__main__" and "--daemon" not in sys.argv and _signal_running():
@@ -706,6 +731,7 @@ def release_pid():
 
 def main():
     # here only when no clipboard is running yet (see _signal_running): become the one that stays
+    _log_errors()
     DAEMON_PID.write_text(str(os.getpid()))
     win = None
     try:
@@ -721,7 +747,13 @@ def main():
             return False
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, on_term)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (Gtk.main_quit(), False)[1])
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, win.toggle)
+        def on_usr1():
+            try:
+                (RUN / "clipboard-ack").touch()
+            except OSError:
+                pass
+            return win.toggle()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_usr1)
         if "--daemon" not in sys.argv:
             win.open_panel()
         Gtk.main()

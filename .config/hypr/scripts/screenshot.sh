@@ -756,8 +756,10 @@ show_menu() {
         toggle_recording
     fi
     # The capture bar; this rofi list only when GTK layer-shell is missing
+    # (errors go to ~/.cache/akim-dotfiles/capture.log; if the bar fails, the list below opens)
     if has_layer_shell; then
-        exec python3 "$CAPTURE_PY" bar
+        mkdir -p "$HOME/.cache/akim-dotfiles"
+        python3 "$CAPTURE_PY" bar 2>>"$HOME/.cache/akim-dotfiles/capture.log" && exit 0
     fi
 
     # If menu is already open, toggle it off!
