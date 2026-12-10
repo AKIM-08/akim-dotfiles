@@ -2,7 +2,7 @@
 {
     "x-dot-workspaces": true,
     "modules-left": [],
-    "modules-center": ["clock", "hyprland/workspaces", "custom/media", "battery", "group/zen"],
+    "modules-center": ["clock", "hyprland/workspaces", "custom/focus", "custom/media", "battery", "group/zen"],
     "modules-right": [],
 
     "clock": { "format": "{:%H:%M}" },

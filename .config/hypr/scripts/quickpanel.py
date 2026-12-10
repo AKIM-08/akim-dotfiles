@@ -408,6 +408,9 @@ class QuickPanel(Gtk.Window):
         kb = self.round_button("\U000f030c", lambda: self.close_then(f"python3 {SCRIPTS}/vkbd.py"))
         kb.set_tooltip_text("On-screen keyboard")
         box.pack_end(kb, False, False, 0)
+        timer = self.round_button("\U000f051b", lambda: self.close_then(f"python3 {SCRIPTS}/focus.py panel"))
+        timer.set_tooltip_text("Focus timer")
+        box.pack_end(timer, False, False, 0)
         box.pack_end(self.battery_label, False, False, 6)
         return box
 

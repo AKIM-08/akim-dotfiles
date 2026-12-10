@@ -3,7 +3,7 @@
 // file and sets the position, margins and compact side-bar formats.
 {
     "modules-left": ["custom/launcher", "clock", "tray"],
-    "modules-center": ["hyprland/workspaces", "wlr/taskbar"],
+    "modules-center": ["hyprland/workspaces", "custom/focus", "wlr/taskbar"],
     "modules-right": ["custom/media", "custom/notification", "group/system"],
 
     "tray": { "spacing": 8 }

@@ -62,6 +62,10 @@ tooltip label {
 /* Now playing (scripts/media.sh): hidden when nothing plays */
 #custom-media        { color: alpha(@foreground, 0.85); font-weight: normal; }
 #custom-media.paused { color: alpha(@foreground, 0.5); }
+/* focus timer (scripts/focus.py): hidden when stopped */
+#custom-focus        { color: mix(@color9, @foreground, 0.35); font-weight: bold; padding: 0 8px; }
+#custom-focus.break  { color: alpha(@foreground, 0.85); }
+#custom-focus.paused { color: alpha(@foreground, 0.5); }
 
 #tray > .passive        { -gtk-icon-effect: dim; }
 #tray > .needs-attention { -gtk-icon-effect: highlight; }

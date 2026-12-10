@@ -1,7 +1,7 @@
 // Line: a thin strip flush with the screen edge, window title in the middle.
 {
     "x-floating": false,
-    "modules-left": ["custom/launcher", "hyprland/workspaces"],
+    "modules-left": ["custom/launcher", "hyprland/workspaces", "custom/focus"],
     "modules-center": ["hyprland/window"],
     "modules-right": ["custom/media", "tray", "group/system", "custom/notification", "clock"],
 

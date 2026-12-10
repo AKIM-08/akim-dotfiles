@@ -61,6 +61,12 @@ set_profile() {
             ;;
     esac
 
+    # the pill at the bottom when desktop-extras shows them, else a notification
+    local fifo="${XDG_RUNTIME_DIR:-/tmp}/desktop-osd.fifo"
+    if [ -p "$fifo" ] && [ -e "${fifo%.fifo}.on" ] \
+        && timeout 0.3 sh -c 'echo "power $1" > "$2"' _ "$target" "$fifo" 2>/dev/null; then
+        return 0
+    fi
     if command -v notify-send &>/dev/null; then
         notify-send -a "Power Mode" -i "$icon" "Power Mode" "Switched to <b>$name</b> mode" -u normal
     fi

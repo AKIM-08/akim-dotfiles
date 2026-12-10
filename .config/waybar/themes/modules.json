@@ -36,10 +36,19 @@
         "escape": true,
         "on-click-middle": "swaync-client -t -sw"
     },
+    "custom/focus": {
+        "exec": "python3 ~/.config/hypr/scripts/focus.py watch",
+        "return-type": "json",
+        "escape": true,
+        "on-click": "python3 ~/.config/hypr/scripts/focus.py panel",
+        "on-click-right": "python3 ~/.config/hypr/scripts/focus.py pause",
+        "on-click-middle": "python3 ~/.config/hypr/scripts/focus.py stop"
+    },
     "clock": {
         "format": "󰥔 {:%H:%M  %a %d %b}",
         "interval": 60,
-        "tooltip-format": "<tt>{calendar}</tt>",
+        "tooltip-format": "{:%A %d %B %Y}",
+        "on-click": "python3 ~/.config/hypr/scripts/datepanel.py",
         "calendar": {
             "mode": "month",
             "weeks-pos": "",

@@ -2,7 +2,7 @@
 {
     "x-dot-workspaces": true,
     "modules-left": ["group/brand", "custom/media", "tray"],
-    "modules-center": ["hyprland/workspaces"],
+    "modules-center": ["hyprland/workspaces", "custom/focus"],
     "modules-right": ["group/load", "group/system"],
 
     "group/brand": { "orientation": "inherit", "modules": ["custom/launcher", "clock"] },

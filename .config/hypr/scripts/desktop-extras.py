@@ -2,7 +2,10 @@
 """desktop-extras.py - small desktop touches, in one light background program (started by Hyprland).
 
     volume & brightness   the volume, brightness and mic keys show a small pill with a level bar
-                          near the bottom instead of a notification (the island does its own)
+                          near the bottom instead of a notification (the island does its own);
+                          the same pill tells Caps Lock, a keyboard layout switch, the power
+                          profile, and Bluetooth headphones connecting (with their battery, and
+                          a warning at 20% and 10%)
     desktop widgets       a big clock, the date, the song playing and a calendar drawn on the
                           wallpaper, under the windows
     window overview       Alt + Tab: every window as a picture (overview.py, shown from here so
@@ -356,7 +359,10 @@ class Osd(Gtk.Window):
     """A pill near the bottom: icon, level bar, percent. Updates in place, fades after a second."""
 
     ICONS = {"volume": "\U000f057e", "volume-low": "\U000f057f", "volume-mid": "\U000f0580",
-             "muted": "\U000f075f", "brightness": "\U000f00e0", "mic": "\U000f036c", "mic-off": "\U000f036d"}
+             "muted": "\U000f075f", "brightness": "\U000f00e0", "mic": "\U000f036c", "mic-off": "\U000f036d",
+             "caps": "\U000f0632", "keyboard": "\U000f030c", "performance": "\U000f04c5",
+             "balanced": "\U000f0f85", "power-saver": "\U000f032a", "headphones": "\U000f02cb",
+             "headphones-low": "\U000f0083"}
 
     def __init__(self, extras):
         super().__init__()
@@ -413,17 +419,23 @@ class Osd(Gtk.Window):
             icon, value, text = ("mic-off", 0, "Off") if muted else ("mic", 100, "On")
         else:
             icon, text = "brightness", f"{value}%"
-        self.icon.set_text(self.ICONS[icon])
+        self.show_info(icon, text, value / 100, muted)
+
+    def show_info(self, icon, text, level=None, muted=False):
+        """The pill with an icon and words; a bar too when there is a level (0..1)."""
+        self.icon.set_text(self.ICONS.get(icon, icon))
         self.value.set_text(text)
+        self.value.set_width_chars(5 if level is not None else -1)
         self.muted = muted
-        self.level = max(0, value) / 100
+        self.level = max(0.0, level or 0.0)
         now = time.monotonic()
         if not self.get_visible():
             self.t0 = now
             self.shown = self.level
             self.pill.set_opacity(0)
             self.show_all()
-        self.hide_at = now + 1.1
+        self.bar.set_visible(level is not None)
+        self.hide_at = now + (1.5 if level is None else 1.1)
         if self.tick is None:
             self.tick = self.add_tick_callback(self.animate)
 
@@ -440,6 +452,22 @@ class Osd(Gtk.Window):
             self.tick = None
             return False
         return True
+
+
+def power_profile():
+    """The power profile from files (no program to run): the firmware's, else power-profiles-daemon's."""
+    try:
+        v = Path("/sys/firmware/acpi/platform_profile").read_text().strip()
+        return {"low-power": "power-saver", "quiet": "power-saver", "cool": "power-saver"}.get(v, v)
+    except OSError:
+        pass
+    try:
+        for line in Path("/var/lib/power-profiles-daemon/state.ini").read_text().splitlines():
+            if line.startswith("Profile="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
 
 
 def osd_reader(on_line):
@@ -479,6 +507,11 @@ class Extras:
         threading.Thread(target=osd_reader, args=(self.on_osd,), daemon=True).start()
         threading.Thread(target=self.watch_hyprland, daemon=True).start()
         threading.Thread(target=self.watch_audio, daemon=True).start()
+        self.caps_leds = sorted(Path("/sys/class/leds").glob("*capslock*/brightness"))
+        self.caps = self.caps_on()
+        self.layout = None
+        self.power = power_profile()
+        self.watch_headphones()
         # screens: put a connected screen where it was chosen (e.g. "only the other one")
         subprocess.Popen(["python3", str(SCRIPTS / "screens.py"), "restore"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -542,6 +575,8 @@ class Extras:
                 self.osd.show_level("brightness", int(words[1]))
             elif kind == "mic":
                 self.osd.show_level("mic", 0, words[1:2] == ["1"])
+            elif kind == "power":
+                self.on_power(words[1])
             elif kind == "test-charging":
                 bat = battery() or (80, "Charging", "BAT0")
                 self.show_ring(bat[0], False, f"{bat[0]}% · charging", "Preview")
@@ -623,12 +658,93 @@ class Extras:
                             ident = data.split(",", 1)[0]
                             if ident.lstrip("-").isdigit() and int(ident) > 0:
                                 GLib.idle_add(self.schedule_snapshot, int(ident))
+                        elif ev == "activelayout":
+                            kb, _, name = data.partition(",")
+                            GLib.idle_add(self.on_layout, kb, name)
                         elif ev in ("monitoraddedv2", "monitorremoved"):
                             subprocess.Popen(["python3", str(SCRIPTS / "screens.py"), "restore"],
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 pass
             time.sleep(2)
+
+    # -------------------------------------------------------------- small indicators
+    def caps_on(self):
+        for led in self.caps_leds:
+            try:
+                if led.read_text().strip() not in ("", "0"):
+                    return True
+            except OSError:
+                pass
+        return False
+
+    def on_layout(self, kb, name):
+        # the on-screen keyboard and other virtual ones switch layouts with each key: not those
+        if not name or any(k in kb.lower() for k in ("virtual", "wtype", "ydotool")):
+            return False
+        if self.layout is not None and name != self.layout and self.cfg["osd"]:
+            self.osd.show_info("keyboard", name)
+        self.layout = name
+        return False
+
+    def on_power(self, profile):
+        if profile and profile != self.power:
+            self.power = profile
+            if self.cfg["osd"]:
+                names = {"performance": "Performance", "balanced": "Balanced", "power-saver": "Power saver"}
+                level = {"power-saver": 1 / 3, "balanced": 2 / 3, "performance": 1.0}.get(profile)
+                self.osd.show_info(profile if profile in names else "balanced", names.get(profile, profile), level)
+
+    def watch_headphones(self):
+        """Bluetooth (BlueZ, system bus): a device connecting, its battery going down."""
+        try:
+            from gi.repository import Gio
+            self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except Exception:                  # noqa: BLE001
+            return
+        self.bt_warned = {}
+        self.bus.signal_subscribe("org.bluez", "org.freedesktop.DBus.Properties", "PropertiesChanged", None,
+                                  None, 0, self.on_bluez)
+
+    def bluez_get(self, path, iface, prop):
+        from gi.repository import GLib as G
+        try:
+            v = self.bus.call_sync("org.bluez", path, "org.freedesktop.DBus.Properties", "Get",
+                                   G.Variant("(ss)", (iface, prop)), None, 0, 1000, None)
+            return v.unpack()[0]
+        except Exception:                  # noqa: BLE001
+            return None
+
+    def on_bluez(self, _bus, _sender, path, _iface, _signal, params):
+        iface, changed, _gone = params.unpack()
+        if iface == "org.bluez.Device1" and changed.get("Connected") is True:
+            # the battery level comes a moment after connecting
+            GLib.timeout_add(2500, self.show_device, path)
+        elif iface == "org.bluez.Battery1" and "Percentage" in changed:
+            pct = int(changed["Percentage"])
+            done = self.bt_warned.setdefault(path, set())
+            if pct > 25:
+                done.clear()
+            for level in (10, 20):
+                if pct <= level and level not in done:
+                    done.update(lv for lv in (10, 20) if lv >= level)
+                    name = self.bluez_get(path, "org.bluez.Device1", "Alias") or "Headphones"
+                    if self.cfg["osd"]:
+                        self.osd.show_info("headphones-low", f"{name} low · {pct}%", pct / 100)
+                    break
+
+    def show_device(self, path):
+        if not self.cfg["osd"]:
+            return False
+        name = self.bluez_get(path, "org.bluez.Device1", "Alias") or "Bluetooth"
+        icon = self.bluez_get(path, "org.bluez.Device1", "Icon") or ""
+        pct = self.bluez_get(path, "org.bluez.Battery1", "Percentage")
+        kind = "headphones" if "audio" in icon or "head" in icon else "\U000f00af"
+        if pct is None:
+            self.osd.show_info(kind, f"{name} connected")
+        else:
+            self.osd.show_info(kind, f"{name} · {int(pct)}%", int(pct) / 100)
+        return False
 
     def schedule_snapshot(self, ws):
         """A second after arriving on a workspace (windows settled), keep a small picture of it."""
@@ -665,11 +781,17 @@ class Extras:
             self.css()
             if self.widgets:
                 self.widgets.calendar()
+        self.on_power(power_profile())
         return True
 
     # -------------------------------------------------------------- charging / low battery
     def check_battery(self):
         """Every 0.7 s (two small file reads): charger plugged in, or battery getting low."""
+        caps = self.caps_on()                                     # Caps Lock: one more small read
+        if caps != self.caps:
+            self.caps = caps
+            if self.cfg["osd"]:
+                self.osd.show_info("caps", "Caps Lock on" if caps else "Caps Lock off", None)
         bat = battery()
         ac = on_ac()
         prev_bat, prev_ac = self.last_bat, self.last_ac

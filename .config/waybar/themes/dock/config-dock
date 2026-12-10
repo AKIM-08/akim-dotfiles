@@ -16,7 +16,7 @@
     "x-vertical": { "x-taskbar-scale": 1.55 },
 
     "modules-left": [],
-    "modules-center": ["clock", "hyprland/workspaces", "wlr/taskbar", "group/dock-status"],
+    "modules-center": ["clock", "hyprland/workspaces", "custom/focus", "wlr/taskbar", "group/dock-status"],
     "modules-right": [],
 
     "clock": { "format": "{:%H:%M}" },
