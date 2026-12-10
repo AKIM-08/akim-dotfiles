@@ -770,7 +770,7 @@ class Settings(Gtk.Window):
                  ("Terminal", self.page_terminal, "The zsh prompt, in the wallpaper's colors. New terminals use it; in an open one, type prompt-style to switch.", "zsh prompt shell kitty"),
              ]},
             {"id": "display", "icon": "\U000f0379", "name": "Display", "sub": "Screens, brightness, night light, transparency",
-             "keywords": "screen brightness night light warm blue transparency opacity transparent monitor hdmi external second mirror projector",
+             "keywords": "screen brightness night light warm blue transparency opacity transparent blur glass frosted rounded corners rounding monitor hdmi external second mirror projector",
              "tabs": [("Display", self.page_display, "Night light warms the screen colors and comes back after a reboot.", "")]},
             {"id": "network", "icon": "\U000f0928", "name": "Network", "sub": "Wi-Fi", "keywords": "wifi wireless internet",
              "tabs": [("Wi-Fi", self.page_wifi, "Click Connect on a network; secured networks ask for their password once.", "")]},
@@ -1265,8 +1265,16 @@ class Settings(Gtk.Window):
 
     # -------------------------------------------------------------- Transparency
     def hypr_float(self, option, default):
-        m = re.search(r"float:\s*([0-9.]+)", run(["hyprctl", "getoption", option]))
+        m = re.search(r"(?:float|int):\s*(-?[0-9.]+)", run(["hyprctl", "getoption", option]))
         return float(m.group(1)) if m else default
+
+    # Glass styles: blur behind see-through windows (size, passes, contrast, brightness, vibrancy, noise)
+    GLASS = {
+        "off": None,
+        "clear": (3, 1, 1.0, 1.0, 0.17, 0.0),
+        "soft": (8, 3, 0.8916, 0.8172, 0.1696, 0.0117),      # the default
+        "frosted": (6, 2, 1.5, 0.9399, 1.1696, 0.013),    # vivid, more contrast
+    }
 
     def opacity_section(self):
         """Window opacity (Hyprland decoration), kept in user-settings.hl."""
@@ -1288,6 +1296,87 @@ class Settings(Gtk.Window):
                     slider(cur["inactive"] * 100, 30, 100, pct, lambda v: apply("inactive", v))),
                 row("Terminal background", "Kitty's own background, on top of the window setting",
                     slider(self.kitty_opacity() * 100, 30, 100, pct, lambda v: self.set_kitty_opacity(v / 100))),
+            ),
+        ] + self.glass_section()
+
+    def glass_section(self):
+        """Blur behind see-through windows and rounded corners, kept in user-settings.hl."""
+        f = self.hypr_float
+        look = {"blur": f("decoration:blur:enabled", 1) >= 1, "size": int(f("decoration:blur:size", 8)),
+                "passes": int(f("decoration:blur:passes", 3)), "contrast": f("decoration:blur:contrast", 0.8916),
+                "brightness": f("decoration:blur:brightness", 0.8172),
+                "vibrancy": f("decoration:blur:vibrancy", 0.1696), "noise": f("decoration:blur:noise", 0.0117),
+                "rounding": int(f("decoration:rounding", 10)), "power": f("decoration:rounding_power", 2)}
+
+        def save():
+            spawn(["hyprctl", "--batch", "; ".join([
+                f"keyword decoration:blur:enabled {str(look['blur']).lower()}",
+                f"keyword decoration:blur:size {look['size']}",
+                f"keyword decoration:blur:passes {look['passes']}",
+                f"keyword decoration:blur:contrast {look['contrast']}",
+                f"keyword decoration:blur:brightness {look['brightness']}",
+                f"keyword decoration:blur:vibrancy {look['vibrancy']}",
+                f"keyword decoration:blur:noise {look['noise']}",
+                f"keyword decoration:rounding {look['rounding']}",
+                f"keyword decoration:rounding_power {look['power']}"])])
+            set_block("look", "\n".join([
+                "decoration {",
+                f"    rounding = {look['rounding']}",
+                f"    rounding_power = {look['power']}",
+                "    blur {",
+                f"        enabled = {str(look['blur']).lower()}",
+                f"        size = {look['size']}",
+                f"        passes = {look['passes']}",
+                f"        contrast = {look['contrast']}",
+                f"        brightness = {look['brightness']}",
+                f"        vibrancy = {look['vibrancy']}",
+                f"        noise = {look['noise']}",
+                "    }",
+                "}"]))
+
+        def current_style():
+            if not look["blur"]:
+                return "off"
+            for name, v in self.GLASS.items():
+                if v and abs(v[2] - look["contrast"]) < 0.01 and abs(v[4] - look["vibrancy"]) < 0.01:
+                    return name
+            return ""
+
+        def set_style(name):
+            v = self.GLASS[name]
+            look["blur"] = v is not None
+            if v:
+                (look["size"], look["passes"], look["contrast"], look["brightness"],
+                 look["vibrancy"], look["noise"]) = v
+                size_scale.set_value(look["size"])
+            save()
+
+        def set_size(v):
+            look["size"] = int(v)
+            save()
+
+        def set_round(v):
+            look["rounding"] = int(v)
+            save()
+
+        def set_shape(v):
+            look["power"] = float(v)
+            save()
+
+        size_box = slider(look["size"], 1, 14, lambda v: f"{int(v)}", set_size)
+        size_scale = next(c for c in size_box.get_children() if isinstance(c, Gtk.Scale))
+        shape = "8.0" if look["power"] >= 6 else "4.0" if look["power"] >= 3 else "2.0"
+        return [
+            section("Glass and corners"),
+            group(
+                row("Glass", "The blur behind see-through windows and menus",
+                    segmented([("off", "Off"), ("clear", "Clear"), ("soft", "Soft"), ("frosted", "Frosted")],
+                              current_style(), set_style)),
+                row("Blur amount", "How much the wallpaper behind is blurred", size_box),
+                row("Rounded corners", "0 is square",
+                    slider(look["rounding"], 0, 24, lambda v: f"{int(v)}", set_round)),
+                row("Corner shape", "Smooth and Squircle curve more gently",
+                    segmented([("2.0", "Round"), ("4.0", "Smooth"), ("8.0", "Squircle")], shape, set_shape)),
             ),
         ]
 
