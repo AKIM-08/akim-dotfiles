@@ -11,8 +11,10 @@ Two ways to show it:
 
 It never takes the keyboard focus: what you click is typed into the window you were in (with
 wtype). Shift once for one capital, twice to keep it; Ctrl, Alt and Super stay pressed for the
-next key. Word suggestions come from the system word list (wfrench) and the words you pick most.
-Colours follow the wallpaper.
+next key. The keys follow Hyprland's layout (AZERTY, QWERTY or QWERTZ). Word suggestions come from
+the word list of your language (wfrench, wamerican, wngerman, wspanish...; the button at the end of
+the bar switches between the installed ones) and the words you pick most. Colours follow the
+wallpaper. Problems typing are written to ~/.cache/akim-dotfiles/vkbd.log.
 
 It stays loaded in the background after the first use, so it shows and hides at once: a second
 launch only signals the running one (SIGUSR1).
@@ -70,13 +72,48 @@ CACHE = HOME / ".cache" / "akim-dotfiles"
 STATE = CACHE / "vkbd.json"
 LEARNED = CACHE / "vkbd-words.json"
 WAL = HOME / ".cache" / "wal" / "colors.json"
-DICTS = ("/usr/share/dict/french", "/usr/share/dict/words")
+DICT_DIR = Path("/usr/share/dict")
 NERD = '"JetBrainsMono Nerd Font"'
 
-# AZERTY: what Shift (and Caps Lock, on the number row) gives
-SHIFTED = {"²": "²", "&": "1", "é": "2", '"': "3", "'": "4", "(": "5", "-": "6", "è": "7", "_": "8",
-           "ç": "9", "à": "0", ")": "°", "=": "+", "^": "¨", "$": "£", "ù": "%", "*": "µ", "<": ">",
-           ",": "?", ";": ".", ":": "/", "!": "§"}
+# word suggestions: language -> (name shown, word lists in /usr/share/dict, Debian package)
+LANGS = {
+    "fr": ("FR", ("french",), "wfrench"),
+    "en": ("EN", ("american-english", "british-english", "words"), "wamerican"),
+    "de": ("DE", ("ngerman", "ogerman", "swiss"), "wngerman"),
+    "es": ("ES", ("spanish",), "wspanish"),
+    "it": ("IT", ("italian",), "witalian"),
+    "pt": ("PT", ("brazilian", "portuguese"), "wbrazilian"),
+    "nl": ("NL", ("dutch",), "wdutch"),
+    "pl": ("PL", ("polish",), "wpolish"),
+    "sv": ("SV", ("swedish",), "wswedish"),
+    "da": ("DA", ("danish",), "wdanish"),
+    "no": ("NO", ("bokmaal", "nynorsk", "norsk"), "wnorwegian"),
+    "ca": ("CA", ("catalan",), "wcatalan"),
+    "uk": ("UK", ("ukrainian",), "wukrainian"),
+}
+
+# the key layouts: number row, then the three letter rows, as typed and with Shift (letters get
+# their capital by themselves); "float" is the compact keyboard's letters and its 7 extra signs
+KEYMAPS = {
+    "azerty": {
+        "rows": ("²&é\"'(-è_çà)=", "azertyuiop^$", "qsdfghjklmù*", "<wxcvbn,;:!"),
+        "pairs": "&1é2\"3'4(5-6è7_8ç9à0)°=+^¨$£ù%*µ<>,?;.:/!§",
+        "caps_digits": True,            # Caps Lock on a French keyboard gives the digits
+        "float": ("azertyuiop", "qsdfghjklm", "wxcvbn'", "éèàçê?!"),
+    },
+    "qwerty": {
+        "rows": ("`1234567890-=", "qwertyuiop[]", "asdfghjkl;'\\", "zxcvbnm,./"),
+        "pairs": "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]};:'\"\\|,<.>/?",
+        "float": ("qwertyuiop", "asdfghjkl'", "zxcvbnm", "?!;:-@\""),
+    },
+    "qwertz": {
+        "rows": ("^1234567890ß´", "qwertzuiopü+", "asdfghjklöä#", "<yxcvbnm,.-"),
+        "pairs": "^°1!2\"3§4$5%6&7/8(9)0=ß?´`+*#'<>,;.:-_",
+        "float": ("qwertzuiop", "asdfghjklö", "yxcvbnm", "äüß?!'-"),
+    },
+}
+LAYOUT_OF = {"fr": "azerty", "be": "azerty", "de": "qwertz", "at": "qwertz", "ch": "qwertz", "cz": "qwertz",
+             "hu": "qwertz", "sk": "qwertz", "si": "qwertz", "hr": "qwertz", "rs": "qwertz", "pl": "qwerty"}
 
 
 # ------------------------------------------------------------------------------ layouts
@@ -93,46 +130,49 @@ def M(label, mod, units=1):
     return ("mod", label, mod, units)
 
 
+def fill(row, total, last):
+    """End the row with `last`, as wide as what is left of `total` key units."""
+    used = sum(k[3] for k in row)
+    return row + [(last[0], last[1], last[2], max(1, total - used))]
+
+
 SHIFT = ("shift", "⇧", "", 1.5)
 CAPS = ("caps", "⇪", "", 1.5)
-ENTER = ("key", "↵", "Return", 1.5)
-BACK = K("⌫", "BackSpace", 2)
 REPEATS = {"BackSpace", "Left", "Right", "Up", "Down", "Delete"}
 
-DOCK_BOTTOM = [K("Échap", "Escape"), M("Ctrl", "ctrl", 1.5), M("Super", "logo"), M("Alt", "alt"),
-               ("layer", "&123", "", 1.5), ("ch", "espace", " ", 6), K("←", "Left"), K("↓", "Down"),
-               K("→", "Right")]
-DOCK_NUM = C("²&é\"'(-è_çà)=") + [BACK]
-LAYOUTS = {
-    ("dock", "abc"): [
-        DOCK_NUM,
-        [K("⇥", "Tab", 1.5)] + C("azertyuiop^$") + [K("Suppr", "Delete", 1.5)],
-        [CAPS] + C("qsdfghjklmù*") + [ENTER],
-        [SHIFT] + C("<wxcvbn,;:!") + [K("↑", "Up"), SHIFT],
-        DOCK_BOTTOM,
-    ],
-    ("dock", "sym"): [
-        DOCK_NUM,
-        [K("⇥", "Tab", 1.5)] + C("@#€{}[]|\\~`%") + [K("Suppr", "Delete", 1.5)],
-        [CAPS] + C("âêîôûëïüÿœæ…") + [ENTER],
-        [SHIFT] + C("«»°§µ£¤©®™×") + [K("↑", "Up"), SHIFT],
-        [("layer", "abc", "", 1.5) if k[0] == "layer" else k for k in DOCK_BOTTOM],
-    ],
-    ("float", "abc"): [
-        C("azertyuiop"),
-        C("qsdfghjklm"),
-        [SHIFT] + C("wxcvbn'") + [K("⌫", "BackSpace", 1.5)],
-        [("layer", "?123", "", 1.5), ("ch", ",", ",", 1), ("ch", "espace", " ", 4.5), ("ch", ".", ".", 1),
-         ("key", "↵", "Return", 2)],
-    ],
-    ("float", "sym"): [
-        C("1234567890"),
-        C("@#€&-+()/\""),
-        [SHIFT] + C("éèàçê?!") + [K("⌫", "BackSpace", 1.5)],
-        [("layer", "abc", "", 1.5), ("ch", ",", ",", 1), ("ch", "espace", " ", 4.5), ("ch", ".", ".", 1),
-         ("key", "↵", "Return", 2)],
-    ],
-}
+
+def shift_map(km):
+    """What Shift gives on the keys that are not letters, listed two by two."""
+    p = km["pairs"]
+    return {p[i]: p[i + 1] for i in range(0, len(p) - 1, 2)}
+
+
+def layout(mode, layer, km):
+    space = ("ch", "espace" if km is KEYMAPS["azerty"] else "space", " ", 1)
+    if mode == "dock":
+        num, r1, r2, r3 = km["rows"]
+        bottom = [K("Esc", "Escape"), M("Ctrl", "ctrl", 1.5), M("Super", "logo"), M("Alt", "alt"),
+                  ("layer", "abc" if layer == "sym" else "&123", "", 1.5), space[:3] + (6,),
+                  K("←", "Left"), K("↓", "Down"), K("→", "Right")]
+        if layer == "sym":
+            r1, r2, r3 = "@#€{}[]|\\~`%", "âêîôûëïüÿœæ…", "«»°§µ£¤©®™×"
+        return [
+            fill(C(num), 15, K("⌫", "BackSpace")),
+            fill([K("⇥", "Tab", 1.5)] + C(r1), 15, K("Del", "Delete")),
+            fill([CAPS] + C(r2), 15, K("↵", "Return")),
+            fill([SHIFT] + C(r3) + [K("↑", "Up")], 15, SHIFT),
+            bottom,
+        ]
+    f1, f2, f3, extra = km["float"]
+    if layer == "sym":
+        f1, f2, f3 = "1234567890", "@#€&-+()/\"", extra
+    return [
+        C(f1),
+        C(f2),
+        fill([SHIFT] + C(f3), 10, K("⌫", "BackSpace")),
+        [("layer", "abc" if layer == "sym" else "?123", "", 1.5), ("ch", ",", ",", 1), space[:3] + (4.5,),
+         ("ch", ".", ".", 1), ("key", "↵", "Return", 2)],
+    ]
 
 
 # ------------------------------------------------------------------------------ helpers
@@ -208,63 +248,123 @@ def save_json(path, data):
 
 
 # ------------------------------------------------------------------------------ typing
+LOG = CACHE / "vkbd.log"
+
+
+def log(msg):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as fh:
+            fh.write(time.strftime("%H:%M:%S ") + msg + "\n")
+    except OSError:
+        pass
+
+
 class Sender(threading.Thread):
     """Runs wtype one call after the other, so fast taps arrive in order."""
 
     def __init__(self):
         super().__init__(daemon=True)
         self.q = queue.Queue()
-        self.ok = shutil.which("wtype") is not None
+        self.warned = set()
         self.start()
 
-    def put(self, argv, text=None):
-        if self.ok:
-            self.q.put((argv, text))
-        else:
-            self.warn()
-
-    def warn(self):
-        if getattr(self, "warned", False):
+    def put(self, argv):
+        # looked up each time: wtype may have been installed after the keyboard started
+        if shutil.which("wtype") is None:
+            self.warn("missing", "On-screen keyboard needs wtype", "Install it: sudo apt install wtype")
             return
-        self.warned = True
-        subprocess.Popen(["notify-send", "-a", "Keyboard", "On-screen keyboard needs wtype",
-                          "Install it: sudo apt install wtype"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.q.put(argv)
+
+    def warn(self, key, title, body):
+        if key in self.warned:
+            return
+        self.warned.add(key)
+        log(f"{title}: {body}")
+        subprocess.Popen(["notify-send", "-a", "Keyboard", title, body],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run(self):
         while True:
-            argv, text = self.q.get()
+            argv = self.q.get()
             try:
-                subprocess.run(argv, input=text, text=True, timeout=5,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:              # noqa: BLE001
-                pass
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+                if r.returncode != 0:
+                    err = (r.stderr or "").strip()
+                    log(f"{argv!r} -> {r.returncode}: {err}")
+                    self.warn("fail", "The on-screen keyboard couldn't type", err[:200] or "wtype failed")
+            except Exception as e:         # noqa: BLE001
+                log(f"{argv!r} -> {e}")
+
+
+def text_args(text):
+    """wtype arguments typing `text` (a leading "-" would be read as an option: send it as a key)."""
+    args = []
+    while text.startswith("-"):
+        args += ["-k", "minus"]
+        text = text[1:]
+    if text:
+        args.append(text)
+    return args
+
+
+def system_lang():
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        v = os.environ.get(var, "")
+        if v and v not in ("C", "POSIX") and not v.startswith("C."):
+            return v[:2].lower()
+    return "en"
+
+
+def dict_file(lang):
+    for name in LANGS.get(lang, ("", ()))[1]:
+        p = DICT_DIR / name
+        if p.is_file():
+            return p
+    return None
+
+
+def installed_langs():
+    return [code for code in LANGS if dict_file(code)]
 
 
 class Words:
-    """Prefix suggestions: the system word list, words you picked before first."""
+    """Prefix suggestions: the word list of the chosen language, the words you picked before first."""
 
     def __init__(self):
         self.keys = []
         self.known = set()
-        self.picked = load_json(LEARNED, {})
-        self.loading = False
+        self.lang = None
+        data = load_json(LEARNED, {})
+        if data and all(isinstance(v, int) for v in data.values()):   # the first version kept French only
+            data = {"fr": data}
+        self.all_picked = data
+        self.loading = None
 
-    def load(self):
-        if self.keys or self.loading:
+    @property
+    def picked(self):
+        return self.all_picked.setdefault(self.lang or "", {})
+
+    def load(self, lang):
+        if lang == self.lang or lang == self.loading:
             return
-        self.loading = True
+        self.loading = lang
+        path = dict_file(lang)
 
         def work():
-            for path in DICTS:
+            keys = []
+            if path:
                 try:
-                    lines = Path(path).read_text(encoding="utf-8", errors="ignore").split("\n")
+                    lines = path.read_text(encoding="utf-8", errors="ignore").split("\n")
+                    keys = sorted({w.lower() for w in (x.strip() for x in lines) if w and "'" not in w})
                 except OSError:
-                    continue
-                pairs = sorted({(w.lower(),) for w in (x.strip() for x in lines) if w and "'" not in w})
-                self.keys = [p[0] for p in pairs]
-                self.known = set(self.keys)
-                break
-            self.loading = False
+                    pass
+            GLib.idle_add(done, keys)
+
+        def done(keys):
+            if self.loading == lang:
+                self.keys, self.known, self.lang, self.loading = keys, set(keys), lang, None
+            return False
         threading.Thread(target=work, daemon=True).start()
 
     def suggest(self, prefix, n=3):
@@ -292,10 +392,49 @@ class Words:
         w = word.lower()
         if len(w) < 3 or w not in self.known:      # only real words, never passwords and the like
             return
-        self.picked[w] = self.picked.get(w, 0) + 1
-        if len(self.picked) > 3000:                               # keep the most used
-            self.picked = dict(sorted(self.picked.items(), key=lambda kv: -kv[1])[:2000])
-        save_json(LEARNED, self.picked)
+        p = self.picked
+        p[w] = p.get(w, 0) + 1
+        if len(p) > 3000:                           # keep the most used
+            self.all_picked[self.lang] = dict(sorted(p.items(), key=lambda kv: -kv[1])[:2000])
+        save_json(LEARNED, self.all_picked)
+
+
+def hypr(cmd):
+    """Ask Hyprland directly on its socket (much faster than running hyprctl)."""
+    import socket
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.3)
+            s.connect(str(RUN / "hypr" / sig / ".socket.sock"))
+            s.sendall(cmd.encode())
+            out = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                out += chunk
+        return out.decode(errors="ignore")
+    except OSError:
+        return ""
+
+
+def cursor():
+    try:
+        x, y = hypr("cursorpos").split(",")
+        return int(float(x)), int(float(y))
+    except ValueError:
+        return None
+
+
+def hypr_layout():
+    """The keyboard layout set in Hyprland (the first one), as a key layout name."""
+    try:
+        code = json.loads(hypr("j/getoption input:kb_layout")).get("str", "")
+    except ValueError:
+        code = ""
+    code = code.split(",")[0].strip().lower()[:2]
+    return LAYOUT_OF.get(code, "qwerty"), code
 
 
 # ------------------------------------------------------------------------------ the keyboard
@@ -306,6 +445,10 @@ class Keyboard:
         self.fx, self.fy = st.get("x"), st.get("y")
         self.fwidth = int(st.get("width") or 640)
         self.opacity = float(st.get("opacity") or 0.95)
+        self.lang = st.get("lang") or ""
+        self.kname, self.kcode = "azerty", "fr"
+        self.built_km = None
+        self.drag = None
         self.layer = "abc"
         self.shift = False
         self.shift_lock = False
@@ -322,7 +465,6 @@ class Keyboard:
         self.rep = None
         self.rep_fired = False
         self.found = []
-        self.press_xy = (0, 0)
         self.css = Gtk.CssProvider()
         self.css.load_from_data(css_text().encode())
         self.css_mtime = self.wal_mtime()
@@ -338,7 +480,7 @@ class Keyboard:
 
     def save(self):
         save_json(STATE, {"mode": self.mode, "x": self.fx, "y": self.fy, "width": self.fwidth,
-                          "opacity": round(self.opacity, 2)})
+                          "opacity": round(self.opacity, 2), "lang": self.lang})
 
     def screen(self):
         try:
@@ -368,13 +510,21 @@ class Keyboard:
         if m != self.css_mtime:
             self.css_mtime = m
             self.css.load_from_data(css_text().encode())
-        if self.win is None or mode != self.mode:
+        # the keys follow Hyprland's keyboard layout; suggestions the chosen language
+        self.kname, self.kcode = hypr_layout()
+        langs = installed_langs()
+        if self.lang not in langs:
+            sys_lang = system_lang()
+            self.lang = next((c for c in (sys_lang, self.kcode) if c in langs), langs[0] if langs else sys_lang)
+        if self.win is None or mode != self.mode or self.kname != self.built_km:
             if self.win is not None:
                 self.win.destroy()
             self.mode = mode
             self.layer = "abc"
+            self.built_km = self.kname
             self.win = self.build()
-        self.words.load()
+        self.words.load(self.lang)
+        self.update_lang_btn()
         self.reset_word()
         self.win.show_all()
         self.refresh_labels()
@@ -437,9 +587,10 @@ class Keyboard:
             grip.set_margin_end(5)
             grip.set_margin_bottom(3)
             grip.set_tooltip_text("Drag to resize")
+            grip.add_events(DRAG_EVENTS)
             grip.connect("button-press-event", self.drag_start)
             grip.connect("motion-notify-event", self.on_resize)
-            grip.connect("button-release-event", lambda *_: self.save())
+            grip.connect("button-release-event", self.drag_end)
             over.add_overlay(grip)
             self.root = root
             w.add(over)
@@ -482,19 +633,22 @@ class Keyboard:
             bar.pack_start(sugg, True, True, 12)
             bar.pack_start(self.tool("\U000f0785", "Emoji", self.emoji), False, False, 0)
             bar.pack_start(self.tool("\U000f0147", "Clipboard", self.clipboard), False, False, 0)
-            bar.pack_start(self.lab("FR · AZERTY", "dim"), False, False, 8)
+            self.lang_btn = self.tool("", "", self.next_lang)
+            bar.pack_start(self.lang_btn, False, False, 4)
             return bar
         # floating: the bar is the handle
         handle = Gtk.EventBox()
         handle.set_tooltip_text("Drag to move · scroll to change how see-through it is")
-        handle.add_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
+        handle.add_events(DRAG_EVENTS)
         handle.connect("button-press-event", self.drag_start)
         handle.connect("motion-notify-event", self.on_move)
-        handle.connect("button-release-event", lambda *_: self.save())
+        handle.connect("button-release-event", self.drag_end)
         handle.connect("scroll-event", self.on_scroll)
         bar.pack_start(self.lab("\U000f01d8", "grip"), False, False, 4)
         bar.pack_start(sugg, True, True, 6)
         bar.pack_start(self.tool("\U000f0785", "Emoji", self.emoji), False, False, 0)
+        self.lang_btn = self.tool("", "", self.next_lang)
+        bar.pack_start(self.lang_btn, False, False, 0)
         bar.pack_start(self.tool("\U000f05b0  Dock", "Across the bottom of the screen", lambda: self.show("dock")),
                        False, False, 0)
         bar.pack_start(self.tool(close, "Hide the keyboard (Super + K)", self.hide), False, False, 0)
@@ -513,7 +667,10 @@ class Keyboard:
         self.keys = []
         grid = Gtk.Grid(column_homogeneous=True, row_spacing=6, column_spacing=6)
         kh = self.key_height()
-        for r, row in enumerate(LAYOUTS[(self.mode, self.layer)]):
+        km = KEYMAPS[self.kname]
+        self.shifted = shift_map(km)
+        self.num_row = set(km["rows"][0]) if km.get("caps_digits") else set()
+        for r, row in enumerate(layout(self.mode, self.layer, km)):
             col = 0
             for spec in row:
                 span = int(spec[3] * 2)
@@ -548,8 +705,8 @@ class Keyboard:
     def char_for(self, c):
         if len(c) != 1:
             return c
-        if self.mode == "dock" and c in SHIFTED:          # the AZERTY keys with a second sign
-            return SHIFTED[c] if self.shift or (self.caps and c in DOCK_NUM_CHARS) else c
+        if self.mode == "dock" and c in self.shifted:      # the keys with a second sign
+            return self.shifted[c] if self.shift or (self.caps and c in self.num_row) else c
         if c.lower() != c.upper():
             return c.upper() if self.upper() else c
         return c
@@ -559,8 +716,8 @@ class Keyboard:
             ctx = b.get_style_context()
             if kind == "ch" and len(label) == 1:
                 shown = self.char_for(label)
-                if self.mode == "dock" and label in SHIFTED and SHIFTED[label] != label and shown == label:
-                    alt = GLib.markup_escape_text(SHIFTED[label])
+                if self.mode == "dock" and label in self.shifted and shown == label:
+                    alt = GLib.markup_escape_text(self.shifted[label])
                     lb.set_markup(f'<span size="small" alpha="55%">{alt}</span>  {GLib.markup_escape_text(label)}')
                 else:
                     lb.set_text(shown)
@@ -632,7 +789,7 @@ class Keyboard:
             self.sender.put(["wtype", *down, "-k", KEYSYMS.get(name, name), *up])
             self.reset_word()
             return
-        self.sender.put(["wtype", "-"], ch)
+        self.sender.put(["wtype", *text_args(ch)])
         if ch.isalpha():
             self.word += ch
         else:
@@ -692,15 +849,36 @@ class Keyboard:
         if i >= len(found):
             return
         word = found[i]
-        n = len(self.word)
-        if n:
-            self.sender.put(["wtype", *(a for _ in range(n) for a in ("-k", "BackSpace"))])
-        self.sender.put(["wtype", "-"], word + " ")
+        backs = [a for _ in range(len(self.word)) for a in ("-k", "BackSpace")]
+        self.sender.put(["wtype", *backs, *text_args(word + " ")])
         self.words.learn(word)
         if self.shift and not self.shift_lock:
             self.shift = False
         self.reset_word()
         self.refresh_labels()
+
+    # -------------------------------------------------------------- language
+    def update_lang_btn(self):
+        b = getattr(self, "lang_btn", None)
+        if b is None:
+            return
+        name = LANGS.get(self.lang, (self.lang.upper(),))[0]
+        b.get_child().set_text(f"{name} · {self.kname.upper()}" if self.mode == "dock" else name)
+        others = [c for c in installed_langs() if c != self.lang]
+        b.set_tooltip_text("Word suggestions in " + name + (
+            ". Click for " + ", ".join(LANGS[c][0] for c in others) if others else
+            ". For another language install its word list, e.g. sudo apt install wamerican"))
+
+    def next_lang(self):
+        langs = installed_langs()
+        if not langs:
+            return
+        i = langs.index(self.lang) if self.lang in langs else -1
+        self.lang = langs[(i + 1) % len(langs)]
+        self.words.load(self.lang)
+        self.reset_word()
+        self.update_lang_btn()
+        self.save()
 
     # -------------------------------------------------------------- extras
     def emoji(self):
@@ -722,28 +900,44 @@ class Keyboard:
         GLib.timeout_add(650, raise_again)
 
     # -------------------------------------------------------------- moving / resizing (floating)
+    # The pointer is read from Hyprland (screen coordinates): positions inside the keyboard change
+    # as it moves, which made it jump or not move at all.
     def drag_start(self, _w, e):
         if e.button == 1:
-            self.press_xy = (e.x, e.y)
+            self.drag = (cursor(), self.fx, self.fy, self.fwidth, e.x, e.y)
         return False
 
+    def drag_delta(self, e):
+        start = self.drag[0]
+        now = cursor() if start else None
+        if start and now:
+            return now[0] - start[0], now[1] - start[1]
+        return e.x - self.drag[4], e.y - self.drag[5]      # no Hyprland: good enough
+
     def on_move(self, _w, e):
-        if not (e.state & Gdk.ModifierType.BUTTON1_MASK) or not GtkLayerShell:
+        if not self.drag or not (e.state & Gdk.ModifierType.BUTTON1_MASK) or not GtkLayerShell:
             return False
-        px, py = self.press_xy
-        # the window moves under the pointer: each step only adds how far it got from the grab point
-        self.fx = max(0, int(self.fx + e.x - px))
-        self.fy = max(0, int(self.fy + e.y - py))
+        dx, dy = self.drag_delta(e)
+        sw, sh = self.screen()
+        self.fx = max(0, min(sw - 120, int(self.drag[1] + dx)))
+        self.fy = max(0, min(sh - 60, int(self.drag[2] + dy)))
+        if not self.drag[0]:
+            self.drag = (None, self.fx, self.fy, self.fwidth, self.drag[4], self.drag[5])
         GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, self.fx)
         GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, self.fy)
         return True
 
+    def drag_end(self, *_a):
+        self.drag = None
+        self.save()
+        return False
+
     def on_resize(self, _w, e):
-        if not (e.state & Gdk.ModifierType.BUTTON1_MASK):
+        if not self.drag or not (e.state & Gdk.ModifierType.BUTTON1_MASK):
             return False
-        px, _py = self.press_xy
+        dx, _dy = self.drag_delta(e)
         sw, _sh = self.screen()
-        new = max(360, min(sw - 20, int(self.fwidth + e.x - px)))
+        new = max(360, min(sw - 20, int(self.drag[3] + dx)))
         if abs(new - self.fwidth) < 4:
             return True
         self.fwidth = new
@@ -768,7 +962,8 @@ class Keyboard:
         return True
 
 
-DOCK_NUM_CHARS = set("²&é\"'(-è_çà)=")
+DRAG_EVENTS = (Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.BUTTON_MOTION_MASK
+               | Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK)
 # wtype -k takes key names: the ones a shortcut on a punctuation key needs
 KEYSYMS = {" ": "space", ",": "comma", ".": "period", ";": "semicolon", ":": "colon", "!": "exclam",
            "-": "minus", "+": "plus", "=": "equal", "/": "slash", "*": "asterisk", "'": "apostrophe",

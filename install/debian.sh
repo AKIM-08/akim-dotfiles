@@ -98,8 +98,6 @@ APT_CORE_PKGS=(
     waybar
     rofi
     cliphist
-    wtype
-    wfrench
     wl-clipboard
     grim
     slurp
@@ -306,11 +304,12 @@ for v in /sys/class/drm/card*/device/vendor; do
     esac
 done
 
-# Capture bar extras, each on its own so a missing one can't stop the rest: hyprpicker keeps the
-# screen still while you choose an area, tesseract reads text for "Copy text"
-for p in hyprpicker tesseract-ocr; do
-    sudo apt-get install -y "$p" 2>/dev/null || echo "    (optional $p not available, skipped)"
-done
+# Every tool the features use (install/tools.sh: capture, text reading, keyboard, word lists in
+# your language...), each on its own so a missing one can't stop the rest
+while IFS='|' read -r p _why; do
+    [ -n "$p" ] || continue
+    sudo apt-get install -y "$p" >/dev/null 2>&1 || echo "    (optional $p not available, skipped)"
+done < <(bash "$REPO_ROOT/install/tools.sh")
 
 # mpvpaper: video wallpapers (not packaged in Debian; GIFs work without it)
 if ! command -v mpvpaper &>/dev/null; then

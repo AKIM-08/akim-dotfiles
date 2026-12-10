@@ -15,6 +15,13 @@ ARCH_PKGS=(
     rofi-wayland
     cliphist
     wtype
+    hyprpicker
+    wf-recorder
+    ffmpeg
+    tesseract
+    tesseract-data-eng
+    tesseract-data-fra
+    words
     wl-clipboard
     grim
     slurp

@@ -71,13 +71,9 @@ check_packages() {
         # not in this system's repositories: skip it (one unknown name would fail the whole install)
         apt-cache policy "$pkg" 2>/dev/null | grep -q 'Candidate: [^(]' || continue
         missing+=("$pkg"); reasons+=("$why")
-    done < <(printf '%s\n' \
-        "libspa-0.2-bluetooth|Bluetooth headphones can't play sound without it" \
-        "xdg-desktop-portal-gtk|Files and other GTK4 apps need it to follow light/dark mode"         "hyprpicker|the screen stays still while you choose an area to capture (and the colour picker)"         "tesseract-ocr|Copy text in the capture bar reads the words in a picture with it" \
-        "wtype|the on-screen keyboard (Super + K) types with it" \
-        "wfrench|word suggestions on the on-screen keyboard"; va_driver)
+    done < <(bash "$REPO/install/tools.sh"; va_driver)
     [ ${#missing[@]} -gt 0 ] || return 0
-    warn "Missing package(s):"
+    warn "New or missing tools for the dotfiles' features:"
     for i in "${!missing[@]}"; do say "  ${missing[$i]}: ${reasons[$i]}"; done
     if [ -t 0 ]; then
         printf '  Install now? It asks for your password. [Y/n] '
