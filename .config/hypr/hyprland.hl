@@ -524,6 +524,8 @@ layerrule = animation fade, match:namespace welcome-tour
 layerrule = blur on, match:namespace wallpicker
 layerrule = ignore_alpha 0.2, match:namespace wallpicker
 layerrule = animation fade, match:namespace wallpicker
+# slurp (choosing an area or a window): no fade-out, or screenshots catch its white border
+layerrule = no_anim on, match:namespace selection
 # Dock theme: the bar slides in from its edge when the pointer touches it
 layerrule = animation slide, match:namespace waybar
 layerrule = blur on, match:namespace desktop-extras

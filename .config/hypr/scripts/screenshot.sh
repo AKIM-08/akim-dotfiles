@@ -27,6 +27,22 @@ MIC_VOL_FILE="/tmp/akimrec_mic_volume"
 # Slurp appearance: Dark dim outside, crisp white border, 100% transparent inside
 SLURP_ARGS=(-d -b "#00000055" -c "#ffffff" -s "#00000000" -w 2)
 
+# slurp, then wait until its layer (with the white border) is really gone, so grim never catches
+# the border while it fades out.
+pick() {
+    local out rc i
+    out=$(slurp "$@"); rc=$?
+    [ $rc -eq 0 ] || return $rc
+    if command -v hyprctl &>/dev/null; then
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            hyprctl layers 2>/dev/null | grep -q "namespace: selection" || break
+            sleep 0.05
+        done
+    fi
+    sleep 0.05
+    printf '%s\n' "$out"
+}
+
 CAPTURE_PY="$HOME/.config/hypr/scripts/capture.py"
 CAPTURE_DELAY="${CAPTURE_DELAY:-0}"
 case "$CAPTURE_DELAY" in ''|*[!0-9]*) CAPTURE_DELAY=0 ;; esac
@@ -124,7 +140,7 @@ ocr_file() {
 capture_text() {
     freeze_screen
     local geom tmp
-    geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    geom=$(pick "${SLURP_ARGS[@]}") || exit 0
     wait_delay || exit 0
     tmp=$(mktemp --suffix=.png)
     grim -g "$geom" "$tmp"
@@ -155,7 +171,7 @@ capture_region() {
     sleep 0.1
     freeze_screen
     local geom
-    geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    geom=$(pick "${SLURP_ARGS[@]}") || exit 0
     wait_delay || exit 0
     grim -g "$geom" "$FILE"
     unfreeze_screen
@@ -204,9 +220,9 @@ try:
     print('\n'.join(boxes))
 except Exception:
     pass
-" | slurp "${SLURP_ARGS[@]}") || exit 0
+" | pick "${SLURP_ARGS[@]}") || exit 0
     else
-        geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+        geom=$(pick "${SLURP_ARGS[@]}") || exit 0
     fi
     name_file_for "$(hyprctl clients -j 2>/dev/null | GEOM="$geom" python3 -c '
 import json, os, sys
@@ -227,7 +243,7 @@ capture_swappy() {
     sleep 0.1
     freeze_screen
     local geom
-    geom=$(slurp "${SLURP_ARGS[@]}") || exit 0
+    geom=$(pick "${SLURP_ARGS[@]}") || exit 0
     wait_delay || exit 0
     if command -v swappy &>/dev/null; then
         grim -g "$geom" "$FILE.tmp.png"
