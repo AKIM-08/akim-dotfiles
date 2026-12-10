@@ -462,17 +462,6 @@ windowrule {
     opacity = 1.0 override 1.0 override
 }
 windowrule {
-    name = vkbd-float
-    match:class = ^(vkbd)$
-    float = true
-    pin = true
-    no_focus = true
-    border_size = 0
-    rounding = 22
-    opacity = 1.0 override 1.0 override
-    move = ((monitor_w-window_w)*0.5) (monitor_h-window_h-60)
-}
-windowrule {
     name = characters-float
     match:class = (?i)^(org.gnome.Characters|gnome-characters)$
     match:float = true

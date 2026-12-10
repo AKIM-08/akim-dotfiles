@@ -3,9 +3,9 @@
 
 Two ways to show it:
     dock    a full AZERTY keyboard across the bottom of the screen; windows make room for it
-    float   a compact keyboard in a window that never takes the focus: drag its top bar to move
-            it, its corner to resize it (or Super + drag, like any window), scroll on the bar to
-            make it more or less see-through; it stays on every workspace
+    float   a compact keyboard: drag the empty part of its bar to move it, or its corner button
+            to send it to the next corner; - and + change its size; scroll on the bar to make
+            it more or less see-through
 
     vkbd.py             show / hide (in the way it was last shown)
     vkbd.py dock|float  show it that way
@@ -420,6 +420,14 @@ def hypr(cmd):
         return ""
 
 
+def cursor():
+    try:
+        x, y = hypr("cursorpos").split(",")
+        return int(float(x)), int(float(y))
+    except ValueError:
+        return None
+
+
 def hypr_layout():
     """The keyboard layout set in Hyprland (the first one), as a key layout name."""
     try:
@@ -437,11 +445,11 @@ class Keyboard:
         self.mode = st.get("mode") if st.get("mode") in MODES else "dock"
         self.fx, self.fy = st.get("x"), st.get("y")
         self.fwidth = int(st.get("width") or 640)
-        self.fheight = int(st.get("height") or 0)
         self.opacity = float(st.get("opacity") or 0.95)
         self.lang = st.get("lang") or ""
         self.kname, self.kcode = "azerty", "fr"
         self.built_km = None
+        self.drag = None
         self.layer = "abc"
         self.shift = False
         self.shift_lock = False
@@ -472,7 +480,7 @@ class Keyboard:
             return 0
 
     def save(self):
-        save_json(STATE, {"mode": self.mode, "x": self.fx, "y": self.fy, "width": self.fwidth, "height": self.fheight,
+        save_json(STATE, {"mode": self.mode, "x": self.fx, "y": self.fy, "width": self.fwidth,
                           "opacity": round(self.opacity, 2), "lang": self.lang})
 
     def screen(self):
@@ -511,7 +519,6 @@ class Keyboard:
             self.lang = next((c for c in (sys_lang, self.kcode) if c in langs), langs[0] if langs else sys_lang)
         if self.win is None or mode != self.mode or self.kname != self.built_km:
             if self.win is not None:
-                self.remember_place()
                 self.win.destroy()
             self.mode = mode
             self.layer = "abc"
@@ -526,7 +533,6 @@ class Keyboard:
         self.save()
 
     def hide(self):
-        self.remember_place()
         self.stop_repeat()
         if self.win is not None:
             self.win.hide()
@@ -542,24 +548,27 @@ class Keyboard:
         if w.get_screen().get_rgba_visual():
             w.set_visual(w.get_screen().get_rgba_visual())
         sw, sh = self.screen()
-        if self.mode == "float":
-            # an ordinary window that never takes the focus (window rule "vkbd-float"): Hyprland
-            # moves and resizes it like any window, and the keys keep typing into your window
-            w.set_decorated(False)
-            w.set_focus_on_map(False)
-            self.fwidth = max(360, min(self.fwidth, sw - 20))
-            self.fheight = max(170, min(int(self.fheight or self.fwidth * 0.46), sh - 40))
-            w.set_default_size(self.fwidth, self.fheight)
-            w.connect("map-event", lambda *_: GLib.timeout_add(40, self.place) and False)
-            w.connect("delete-event", lambda *_: (self.hide(), True)[1])
-        elif GtkLayerShell:
+        if GtkLayerShell:
             GtkLayerShell.init_for_window(w)
             GtkLayerShell.set_namespace(w, "vkbd")
             GtkLayerShell.set_layer(w, GtkLayerShell.Layer.OVERLAY)
             GtkLayerShell.set_keyboard_mode(w, GtkLayerShell.KeyboardMode.NONE)   # typing goes to your window
-            for e in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT, GtkLayerShell.Edge.BOTTOM):
-                GtkLayerShell.set_anchor(w, e, True)
-            GtkLayerShell.auto_exclusive_zone_enable(w)                          # windows make room
+            if self.mode == "dock":
+                for e in (GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT, GtkLayerShell.Edge.BOTTOM):
+                    GtkLayerShell.set_anchor(w, e, True)
+                GtkLayerShell.auto_exclusive_zone_enable(w)                      # windows make room
+            else:
+                GtkLayerShell.set_anchor(w, GtkLayerShell.Edge.TOP, True)
+                GtkLayerShell.set_anchor(w, GtkLayerShell.Edge.LEFT, True)
+                self.fwidth = max(360, min(self.fwidth, sw - 20))
+                if self.fx is None or self.fy is None:
+                    self.fx = (sw - self.fwidth) // 2
+                    self.fy = sh - int(self.fwidth * 0.48) - 70
+                self.fx = max(0, min(self.fx, sw - 80))
+                self.fy = max(0, min(self.fy, sh - 80))
+                GtkLayerShell.set_exclusive_zone(w, -1)        # margins from the screen's edges
+                GtkLayerShell.set_margin(w, GtkLayerShell.Edge.LEFT, self.fx)
+                GtkLayerShell.set_margin(w, GtkLayerShell.Edge.TOP, self.fy)
         self.keys, self.sugg_btns = [], []
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.get_style_context().add_class("kb")
@@ -569,21 +578,10 @@ class Keyboard:
         root.pack_start(self.grid_holder, True, True, 0)
         self.fill_grid()
         if self.mode == "float":
+            root.set_size_request(self.fwidth, -1)
             root.set_opacity(self.opacity)
-            over = Gtk.Overlay()
-            over.add(root)
-            grip = Gtk.EventBox()
-            grip.add(self.lab("◢", "grip"))
-            grip.set_halign(Gtk.Align.END)
-            grip.set_valign(Gtk.Align.END)
-            grip.set_margin_end(5)
-            grip.set_margin_bottom(3)
-            grip.set_tooltip_text("Drag to resize")
-            grip.add_events(DRAG_EVENTS)
-            grip.connect("button-press-event", self.resize_start)
-            over.add_overlay(grip)
             self.root = root
-            w.add(over)
+            w.add(root)
         else:
             self.root = root
             w.add(root)
@@ -629,14 +627,19 @@ class Keyboard:
             return bar
         # floating: the bar is the handle
         handle = Gtk.EventBox()
-        handle.set_tooltip_text("Drag to move · scroll to change how see-through it is")
+        handle.set_tooltip_text("Drag here to move it · scroll to change how see-through it is")
         handle.add_events(DRAG_EVENTS)
-        handle.connect("button-press-event", self.move_start)
+        handle.connect("button-press-event", self.drag_start)
+        handle.connect("motion-notify-event", self.on_move)
+        handle.connect("button-release-event", self.drag_end)
         handle.connect("scroll-event", self.on_scroll)
         bar.pack_start(self.lab("\U000f01d8", "grip"), False, False, 4)
         sugg.set_homogeneous(False)
         bar.pack_start(sugg, False, False, 6)
         bar.pack_start(Gtk.Box(), True, True, 0)          # empty: grab here to move
+        bar.pack_start(self.tool("\U000f01be", "Move it to the next corner", self.next_spot), False, False, 0)
+        bar.pack_start(self.tool("\U000f0374", "Smaller", lambda: self.resize_by(-80)), False, False, 0)
+        bar.pack_start(self.tool("\U000f0415", "Bigger", lambda: self.resize_by(80)), False, False, 0)
         bar.pack_start(self.tool("\U000f0785", "Emoji", self.emoji), False, False, 0)
         self.lang_btn = self.tool("", "", self.next_lang)
         bar.pack_start(self.lang_btn, False, False, 0)
@@ -650,14 +653,13 @@ class Keyboard:
         if self.mode == "dock":
             _sw, sh = self.screen()
             return max(40, min(64, int(sh * 0.047)))
-        return 26                       # the least: the keys grow with the window
+        return max(34, int(self.fwidth * 0.075))
 
     def fill_grid(self):
         for c in self.grid_holder.get_children():
             c.destroy()
         self.keys = []
-        grid = Gtk.Grid(column_homogeneous=True, row_homogeneous=self.mode == "float", row_spacing=6,
-                        column_spacing=6)
+        grid = Gtk.Grid(column_homogeneous=True, row_spacing=6, column_spacing=6)
         kh = self.key_height()
         km = KEYMAPS[self.kname]
         self.shifted = shift_map(km)
@@ -672,7 +674,6 @@ class Keyboard:
                 b.set_can_focus(False)
                 b.set_focus_on_click(False)
                 b.set_size_request(-1, kh)
-                b.set_vexpand(self.mode == "float")
                 ctx = b.get_style_context()
                 ctx.add_class("key")
                 kind, label, value = spec[0], spec[1], spec[2]
@@ -894,39 +895,83 @@ class Keyboard:
         GLib.timeout_add(650, raise_again)
 
     # -------------------------------------------------------------- moving / resizing (floating)
-    def move_start(self, _w, e):
+    # The pointer is read from Hyprland (screen coordinates): positions inside the keyboard change
+    # as it moves, which made it jump or not move at all.
+    def drag_start(self, _w, e):
         if e.button == 1:
-            self.win.begin_move_drag(e.button, int(e.x_root), int(e.y_root), e.time)
-        return True
-
-    def resize_start(self, _w, e):
-        if e.button == 1:
-            self.win.begin_resize_drag(Gdk.WindowEdge.SOUTH_EAST, e.button, int(e.x_root), int(e.y_root), e.time)
-        return True
-
-    def my_window(self):
-        try:
-            for c in json.loads(hypr("j/clients") or "[]"):
-                if c.get("pid") == os.getpid() and c.get("class") == "vkbd":
-                    return c
-        except ValueError:
-            pass
-        return None
-
-    def remember_place(self):
-        """Keep where the floating keyboard is and its size, for the next time."""
-        if self.mode != "float" or self.win is None or not self.visible:
-            return
-        c = self.my_window()
-        if c:
-            self.fx, self.fy = c["at"]
-            self.fwidth, self.fheight = c["size"]
-            self.save()
-
-    def place(self):
-        if self.fx is not None and self.fy is not None:
-            hypr(f"dispatch movewindowpixel exact {int(self.fx)} {int(self.fy)},pid:{os.getpid()}")
+            self.drag = (cursor(), self.fx, self.fy, self.fwidth, e.x, e.y)
+            log(f"move start: pointer {self.drag[0]}, at {self.fx},{self.fy}")
         return False
+
+    def drag_delta(self, e):
+        start = self.drag[0]
+        now = cursor() if start else None
+        if start and now:
+            return now[0] - start[0], now[1] - start[1]
+        return e.x - self.drag[4], e.y - self.drag[5]      # no Hyprland: good enough
+
+    def on_move(self, _w, e):
+        if not self.drag or not (e.state & Gdk.ModifierType.BUTTON1_MASK) or not GtkLayerShell:
+            return False
+        dx, dy = self.drag_delta(e)
+        sw, sh = self.screen()
+        self.moved = getattr(self, "moved", 0) + 1
+        if self.moved in (1, 30):
+            log(f"moving: {dx},{dy}")
+        self.fx = max(0, min(sw - 120, int(self.drag[1] + dx)))
+        self.fy = max(0, min(sh - 60, int(self.drag[2] + dy)))
+        if not self.drag[0]:
+            self.drag = (None, self.fx, self.fy, self.fwidth, self.drag[4], self.drag[5])
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, self.fx)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, self.fy)
+        return True
+
+    def drag_end(self, *_a):
+        if self.drag:
+            log(f"move end: at {self.fx},{self.fy} after {getattr(self, 'moved', 0)} steps")
+        self.drag = None
+        self.moved = 0
+        self.save()
+        return False
+
+    def apply_place(self):
+        sw, sh = self.screen()
+        h = self.win.get_allocated_height() if self.win else 300
+        self.fx = max(0, min(int(self.fx), sw - 120))
+        self.fy = max(0, min(int(self.fy), sh - min(h, sh) if h > 1 else sh - 60))
+        if GtkLayerShell and self.win is not None:
+            GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, self.fx)
+            GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, self.fy)
+        self.save()
+
+    def next_spot(self):
+        """Bottom middle, bottom right, top right, top left, bottom left, and round again."""
+        sw, sh = self.screen()
+        w, h = self.win.get_allocated_width(), self.win.get_allocated_height()
+        pad = 16
+        spots = [((sw - w) // 2, sh - h - pad), (sw - w - pad, sh - h - pad), (sw - w - pad, 50),
+                 (pad, 50), (pad, sh - h - pad)]
+        here = min(range(len(spots)), key=lambda i: abs(spots[i][0] - self.fx) + abs(spots[i][1] - self.fy))
+        near = abs(spots[here][0] - self.fx) + abs(spots[here][1] - self.fy) < 40
+        self.fx, self.fy = spots[(here + 1) % len(spots)] if near else spots[0]
+        self.apply_place()
+
+    def resize_by(self, d):
+        sw, _sh = self.screen()
+        new = max(420, min(sw - 20, self.fwidth + d))
+        if new == self.fwidth:
+            return
+        old_w, old_h = self.win.get_allocated_width(), self.win.get_allocated_height()
+        self.fwidth = new
+        self.root.set_size_request(new, -1)
+        kh = self.key_height()
+        for b, _lb, _s in self.keys:
+            b.set_size_request(-1, kh)
+        self.win.resize(1, 1)           # let it shrink as well as grow
+        # keep it where it is: grow from the middle of its bottom edge
+        self.fx -= (new - old_w) // 2
+        self.fy -= int((new - old_w) * old_h / max(old_w, 1))
+        self.apply_place()
 
     def on_scroll(self, _w, e):
         d = 0
