@@ -40,6 +40,7 @@ and in any language.
 
 - **Debian 13 (Trixie)**, Testing or Sid. Bookworm works with backports, with older Hyprland.
 - **Parrot OS 7** (built on Debian 13) works the same way: the installer uses Debian's names for the release underneath.
+- **Ubuntu 25.04 or newer** (26.04 LTS recommended), and systems built on it. Ubuntu 24.04 has no Hyprland package. The installer turns on the `universe` section, where Hyprland is.
 - A user with `sudo`, and an internet connection during the install.
 - Intel or AMD graphics. **NVIDIA**: see [NVIDIA](#nvidia) below.
 

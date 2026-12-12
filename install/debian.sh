@@ -22,6 +22,18 @@ run_optional() {
     "$@" || warn "$1 failed (continuing)"
 }
 
+# Ubuntu and systems built on it (Mint, Pop!_OS, Zorin...): their own release names and archive,
+# never Debian's package sources
+ubuntu_base() {
+    [ -f /etc/os-release ] || return 0
+    (
+        . /etc/os-release
+        if [ "${ID:-}" = ubuntu ] || [ -n "${UBUNTU_CODENAME:-}" ] || [[ " ${ID_LIKE:-} " == *" ubuntu "* ]]; then
+            echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+        fi
+    )
+}
+
 # The Debian release this system is built on (Debian itself, Parrot, other Debian-based systems)
 debian_base() {
     local id="" code="" like="" dcode="" ver=""
@@ -92,6 +104,25 @@ if ! sudo apt-get update; then
     warn "apt-get update completed with warnings or errors."
     warn "This is typically caused by a third-party repository with a missing/expired GPG key (e.g. Spotify, PPAs)."
     warn "Official Debian repositories are still updated; continuing installation..."
+fi
+
+# 2a. Ubuntu: Hyprland and most of the tools are in "universe"; Hyprland is packaged from 24.10 on
+UBUNTU_CODE="$(ubuntu_base)"
+if [ -n "$UBUNTU_CODE" ]; then
+    echo "--> Ubuntu-based system ($UBUNTU_CODE)"
+    if ! LC_ALL=C apt-cache policy 2>/dev/null | grep -q "/universe"; then
+        echo "--> Enabling the 'universe' package section..."
+        sudo apt-get install -y software-properties-common >/dev/null 2>&1 || true
+        if sudo add-apt-repository -y universe >/dev/null 2>&1; then
+            sudo apt-get update || warn "apt-get update failed after enabling universe."
+            echo "    ✓ universe enabled"
+        else
+            warn "Couldn't enable universe: enable it in Software & Updates, then run install.sh again"
+        fi
+    fi
+    if ! command -v Hyprland &>/dev/null && ! LC_ALL=C apt-cache policy hyprland 2>/dev/null | grep -q "Candidate: [0-9]"; then
+        die "Hyprland isn't packaged for this Ubuntu ($UBUNTU_CODE). Ubuntu 25.04 or newer is needed (26.04 LTS recommended)."
+    fi
 fi
 
 # 3. Base & Core Build Utilities
@@ -182,15 +213,19 @@ APT_CORE_PKGS=(
 # 2b. Enable backports repository if applicable
 # CODENAME is the Debian release underneath: Parrot and other Debian-based systems have their own
 # names (Parrot 7 "echo" is Debian 13 trixie), and a Debian source must use Debian's name.
-CODENAME="$(debian_base)"
-[ -n "$CODENAME" ] && [ "$CODENAME" != "${VERSION_CODENAME:-}" ] && echo "    Based on Debian: $CODENAME"
+if [ -n "$UBUNTU_CODE" ]; then
+    CODENAME="$UBUNTU_CODE"     # Ubuntu's own backports ($CODENAME-backports), already set up by Ubuntu
+else
+    CODENAME="$(debian_base)"
+fi
+[ -z "$UBUNTU_CODE" ] && [ -n "$CODENAME" ] && [ "$CODENAME" != "${VERSION_CODENAME:-}" ] && echo "    Based on Debian: $CODENAME"
 if [ "$CODENAME" = "bookworm" ] || [ "$CODENAME" = "bullseye" ]; then
     warn "This system is based on Debian $CODENAME: its Hyprland is old or missing."
     warn "Debian 13 (trixie) or newer is recommended (on Parrot: Parrot 7)."
 fi
 
 # Testing and sid have no backports (/etc/debian_version is then "forky/sid")
-if [ -n "$CODENAME" ] && [ "$CODENAME" != "sid" ] && [ "$CODENAME" != "unstable" ] \
+if [ -z "$UBUNTU_CODE" ] && [ -n "$CODENAME" ] && [ "$CODENAME" != "sid" ] && [ "$CODENAME" != "unstable" ] \
         && ! grep -qs "sid" /etc/debian_version; then
     BACKPORT_SUITE="${CODENAME}-backports"
     echo "--> Checking $BACKPORT_SUITE repository..."

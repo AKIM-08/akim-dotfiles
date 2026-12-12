@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         -h|--help)
             echo "Usage: $0 [--rollback | --help]"
-            echo "Installs akim-dotfiles configured for Debian (Trixie, Testing, Sid, Bookworm) and Parrot OS 7."
+            echo "Installs akim-dotfiles configured for Debian (Trixie, Testing, Sid, Bookworm) Parrot OS 7 and Ubuntu 25.04+."
             exit 0
             ;;
         *)

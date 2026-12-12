@@ -24,8 +24,10 @@ for pair in libxkbcommon-dev:libxkbcommon0 libwayland-dev:libwayland-client0; do
     v=$(dpkg-query -W -f='${Status} ${Version}' "$lib" 2>/dev/null | awk '/install ok installed/ {print $4}')
     if [ -n "$v" ]; then pkgs+=("$dev=$v"); else pkgs+=("$dev"); fi
 done
-# Debian's name for the release underneath (Parrot 7 "echo" is trixie)
-base="$(. /etc/os-release 2>/dev/null; [ "$ID" = debian ] && echo "$VERSION_CODENAME" || echo "${DEBIAN_CODENAME:-}")"
+# The backports of the release underneath: Debian's name (Parrot 7 "echo" is trixie), or Ubuntu's
+base="$(. /etc/os-release 2>/dev/null
+        if [ "$ID" = ubuntu ] || [ -n "$UBUNTU_CODENAME" ]; then echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+        elif [ "$ID" = debian ]; then echo "$VERSION_CODENAME"; else echo "${DEBIAN_CODENAME:-}"; fi)"
 [ -z "$base" ] && case "$(. /etc/os-release 2>/dev/null; echo "$VERSION_CODENAME")" in
     echo) base=trixie ;; lorikeet|lory) base=bookworm ;;
 esac
