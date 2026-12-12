@@ -352,6 +352,7 @@ def css_for(c: dict) -> str:
     .preview {{ border-radius: 14px; border: 1px solid {rgba(fg, 0.10)}; }}
     .help {{ border-top: 1px solid {rgba(fg, 0.08)}; padding: 11px 24px; color: {rgba(fg, 0.62)}; font-size: 12px; }}
     .ok {{ color: #7fd18b; }}
+    .warn {{ color: #f0b45a; }}
     scrolledwindow, viewport {{ background: transparent; border: none; }}
     """
 
@@ -789,7 +790,7 @@ class Settings(Gtk.Window):
              "tabs": [("Apps", self.page_apps, "Only installed apps are listed. Terminal: Super + Return, file manager: Super + F.", "")]},
             {"id": "shortcuts", "icon": "\U000f030c", "name": "Shortcuts", "sub": "Keyboard shortcuts", "keywords": "keys keybinds hotkeys",
              "tabs": [("Shortcuts", self.page_shortcuts, "Click Change, then press the new keys. Your changes are kept in user-binds.hl; Reset puts a shortcut back. If keys stop working while recording, Ctrl + Alt + Esc restores them.", "")]},
-            {"id": "about", "icon": "\U000f02fd", "name": "About", "sub": "This system", "keywords": "system info version update updates upgrade new akim-update tour welcome",
+            {"id": "about", "icon": "\U000f02fd", "name": "About", "sub": "This system", "keywords": "system info version update updates upgrade new akim-update tour welcome help check doctor report problem broken fix logs",
              "tabs": [("About", self.page_about, "Updates, versions and uptime. Update opens a terminal, in case it needs your password; your settings are kept.", "update upgrade tour")]},
         ]
 
@@ -1965,7 +1966,71 @@ class Settings(Gtk.Window):
         rows.append(row("More details", "", button("fastfetch", lambda: spawn(["kitty", "--hold", "fastfetch"]))))
         tour = row("Welcome tour", "Wallpaper, light or dark, bar and five shortcuts, in about a minute",
                    button("Show the tour again", lambda: spawn(["python3", str(SCRIPTS / "welcome.py")])))
-        return [section("Updates"), self.updates_group(), section("This computer"), group(*rows, tour)]
+        return [section("Updates"), self.updates_group(), section("Help"), self.help_group(),
+                section("This computer"), group(*rows, tour)]
+
+    def help_group(self):
+        """Check my setup (doctor.py: what is missing or broken, with a fix) and Send a report."""
+        doctor = str(SCRIPTS / "doctor.py")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        status = label("Programs, files, shortcuts, background helpers and Hyprland errors", "dim", "small", wrap=True)
+        check_btn = button("Check", lambda: check())
+        check_row = row("Check my setup", "", check_btn)
+        check_row.get_children()[0].pack_start(status, False, False, 0)
+
+        def fixer(fix):
+            def go():
+                spawn(fix["cmd"])
+                if not fix.get("terminal"):
+                    GLib.timeout_add(1500, lambda: (check(), False)[1])
+            return go
+
+        def got(out):
+            check_btn.set_sensitive(True)
+            for c in results.get_children():
+                c.destroy()
+            try:
+                res = json.loads(out or "")
+            except ValueError:
+                status.set_text("The check didn't run (doctor.py missing? run akim-update)")
+                return
+            bad = [r for r in res if not r["ok"]]
+            status.set_text("Everything looks right" if not bad else
+                            f"{len(bad)} thing{'s' if len(bad) > 1 else ''} to fix")
+            for r in sorted(res, key=lambda r: r["ok"]):
+                icon = "\U000f012c" if r["ok"] else "\U000f0026"
+                ctrl = button(r["fix"]["label"], fixer(r["fix"])) if r.get("fix") and not r["ok"] else None
+                line = row(f"{icon}  {r['title']}", r["detail"], ctrl)
+                add_class(line, "row-sep")
+                line.get_children()[0].get_children()[0].get_style_context().add_class("ok" if r["ok"] else "warn")
+                results.pack_start(line, False, False, 0)
+            results.show_all()
+
+        def check():
+            check_btn.set_sensitive(False)
+            status.set_text("Checking…")
+            in_background(lambda: run(["python3", doctor, "check", "--json"], timeout=60), got)
+
+        rep_status = label("The system, these checks and the recent logs in one text, to paste to whoever helps you",
+                           "dim", "small", wrap=True)
+
+        def got_report(out):
+            rep_btn.set_sensitive(True)
+            rep_status.set_text((out or "Couldn't make the report") + ". Paste it in a message.")
+
+        def make_report():
+            rep_btn.set_sensitive(False)
+            rep_status.set_text("Gathering…")
+            in_background(lambda: run(["python3", doctor, "report"], timeout=60), got_report)
+        rep_btn = button("Copy report", make_report)
+        rep_row = row("Send a report", "", rep_btn)
+        rep_row.get_children()[0].pack_start(rep_status, False, False, 0)
+        box.pack_start(check_row, False, False, 0)
+        box.pack_start(results, False, False, 0)
+        add_class(rep_row, "row-sep")
+        box.pack_start(rep_row, False, False, 0)
+        return add_class(box, "group")
 
     def updates_group(self):
         """The dotfiles (akim-update --check: what changed on GitHub) and the system packages."""
