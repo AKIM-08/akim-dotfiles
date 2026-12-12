@@ -24,7 +24,15 @@ for pair in libxkbcommon-dev:libxkbcommon0 libwayland-dev:libwayland-client0; do
     v=$(dpkg-query -W -f='${Status} ${Version}' "$lib" 2>/dev/null | awk '/install ok installed/ {print $4}')
     if [ -n "$v" ]; then pkgs+=("$dev=$v"); else pkgs+=("$dev"); fi
 done
-backports="$(. /etc/os-release 2>/dev/null; echo "${VERSION_CODENAME:-trixie}")-backports"
+# Debian's name for the release underneath (Parrot 7 "echo" is trixie)
+base="$(. /etc/os-release 2>/dev/null; [ "$ID" = debian ] && echo "$VERSION_CODENAME" || echo "${DEBIAN_CODENAME:-}")"
+[ -z "$base" ] && case "$(. /etc/os-release 2>/dev/null; echo "$VERSION_CODENAME")" in
+    echo) base=trixie ;; lorikeet|lory) base=bookworm ;;
+esac
+[ -z "$base" ] && case "$(cat /etc/debian_version 2>/dev/null)" in
+    13*) base=trixie ;; 12*) base=bookworm ;; *) base=trixie ;;
+esac
+backports="$base-backports"
 if ! sudo apt-get install -y "${pkgs[@]}" >/dev/null 2>&1; then
     echo "    matching versions not found; trying $backports..."
     sudo apt-get install -y -t "$backports" "${pkgs[@]%%=*}" >/dev/null \

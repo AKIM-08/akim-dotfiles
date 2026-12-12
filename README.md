@@ -39,10 +39,11 @@ and in any language.
 ## Requirements
 
 - **Debian 13 (Trixie)**, Testing or Sid. Bookworm works with backports, with older Hyprland.
+- **Parrot OS 7** (built on Debian 13) works the same way: the installer uses Debian's names for the release underneath.
 - A user with `sudo`, and an internet connection during the install.
 - Intel or AMD graphics. **NVIDIA**: see [NVIDIA](#nvidia) below.
 
-GNOME and GDM stay installed and working: Hyprland is added as another session on the login screen.
+Your current desktop and login screen (GNOME and GDM, Parrot's desktop and its login screen...) stay installed and working: Hyprland is added as another session on the login screen.
 
 ## Install
 

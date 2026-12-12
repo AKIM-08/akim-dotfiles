@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         -h|--help)
             echo "Usage: $0 [--rollback | --help]"
-            echo "Installs akim-dotfiles configured specifically for Debian (Trixie, Testing, Sid, Bookworm)."
+            echo "Installs akim-dotfiles configured for Debian (Trixie, Testing, Sid, Bookworm) and Parrot OS 7."
             exit 0
             ;;
         *)
@@ -52,7 +52,7 @@ if [ -f /etc/arch-release ] || command -v pacman &>/dev/null; then
         bash "$SCRIPT_DIR/install/arch.sh" || die "Arch Linux package installation failed."
     fi
 elif [ -f /etc/debian_version ] || command -v apt-get &>/dev/null; then
-    echo "--> Target platform verified: Debian"
+    echo "--> Target platform verified: Debian-based ($(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Debian}"))"
     bash "$SCRIPT_DIR/install/debian.sh" || die "Debian package installation failed."
 else
     echo "--> Platform not specifically Debian/Arch; proceeding with shared configuration deployment..."

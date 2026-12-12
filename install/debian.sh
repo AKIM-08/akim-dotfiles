@@ -22,6 +22,35 @@ run_optional() {
     "$@" || warn "$1 failed (continuing)"
 }
 
+# The Debian release this system is built on (Debian itself, Parrot, other Debian-based systems)
+debian_base() {
+    local id="" code="" like="" dcode="" ver=""
+    if [ -f /etc/os-release ]; then
+        id=$(. /etc/os-release; echo "${ID:-}")
+        code=$(. /etc/os-release; echo "${VERSION_CODENAME:-}")
+        dcode=$(. /etc/os-release; echo "${DEBIAN_CODENAME:-}")
+    fi
+    if [ "$id" = "debian" ] && [ -n "$code" ]; then
+        case "$code" in stable) code=trixie ;; testing) code=forky ;; esac
+        echo "$code"; return
+    fi
+    [ -n "$dcode" ] && { echo "$dcode"; return; }
+    case "$code" in
+        echo) echo trixie; return ;;
+        lorikeet|lory) echo bookworm; return ;;
+        ara) echo bullseye; return ;;
+    esac
+    ver=$(cat /etc/debian_version 2>/dev/null)
+    case "$ver" in
+        14*|forky*) echo forky ;;
+        13*|trixie*) echo trixie ;;
+        12*|bookworm*) echo bookworm ;;
+        11*|bullseye*) echo bullseye ;;
+        *sid*) echo sid ;;
+        *) echo "" ;;
+    esac
+}
+
 if [ ! -f /etc/debian_version ] && ! command -v apt-get &>/dev/null; then
     die "This script requires Debian or a Debian-based Linux distribution."
 fi
@@ -49,12 +78,12 @@ ACTIVE_DM=""
 if [ -f /etc/X11/default-display-manager ]; then
     ACTIVE_DM=$(basename "$(cat /etc/X11/default-display-manager 2>/dev/null)")
 fi
-echo "    Display Mgr:  ${ACTIVE_DM:-GDM (Default)}"
-echo "    Desktop Env:  ${XDG_CURRENT_DESKTOP:-GNOME (or non-graphical)}"
+echo "    Display Mgr:  ${ACTIVE_DM:-unknown}"
+echo "    Desktop Env:  ${XDG_CURRENT_DESKTOP:-none (or non-graphical)}"
 
 echo ""
-echo "NOTE: GNOME and GDM will remain fully intact and functional."
-echo "      Hyprland will be added as a selectable session in GDM."
+echo "NOTE: Your current desktop and login screen stay installed and working."
+echo "      Hyprland will be added as a selectable session on the login screen."
 echo "=========================================================================="
 
 # 2. Update APT repositories
@@ -151,20 +180,34 @@ APT_CORE_PKGS=(
 )
 
 # 2b. Enable backports repository if applicable
-CODENAME="${VERSION_CODENAME:-trixie}"
-[ "$CODENAME" = "stable" ] && CODENAME="bookworm"
-[ "$CODENAME" = "testing" ] && CODENAME="trixie"
+# CODENAME is the Debian release underneath: Parrot and other Debian-based systems have their own
+# names (Parrot 7 "echo" is Debian 13 trixie), and a Debian source must use Debian's name.
+CODENAME="$(debian_base)"
+[ -n "$CODENAME" ] && [ "$CODENAME" != "${VERSION_CODENAME:-}" ] && echo "    Based on Debian: $CODENAME"
+if [ "$CODENAME" = "bookworm" ] || [ "$CODENAME" = "bullseye" ]; then
+    warn "This system is based on Debian $CODENAME: its Hyprland is old or missing."
+    warn "Debian 13 (trixie) or newer is recommended (on Parrot: Parrot 7)."
+fi
 
-if [ "$CODENAME" != "sid" ] && [ "$CODENAME" != "unstable" ]; then
+# Testing and sid have no backports (/etc/debian_version is then "forky/sid")
+if [ -n "$CODENAME" ] && [ "$CODENAME" != "sid" ] && [ "$CODENAME" != "unstable" ] \
+        && ! grep -qs "sid" /etc/debian_version; then
     BACKPORT_SUITE="${CODENAME}-backports"
     echo "--> Checking $BACKPORT_SUITE repository..."
     BACKPORTS_FILE="/etc/apt/sources.list.d/backports.list"
-    if ! grep -q "$BACKPORT_SUITE" /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null; then
-        echo "deb http://deb.debian.org/debian $BACKPORT_SUITE main contrib non-free non-free-firmware" | sudo tee "$BACKPORTS_FILE" > /dev/null
-        sudo apt-get update || warn "apt-get update failed after adding backports."
-        echo "    ✓ $BACKPORT_SUITE added"
-    else
+    if grep -qs "deb.debian.org.*$BACKPORT_SUITE\|^[^#]*debian.* $BACKPORT_SUITE\|^Suites:.*$BACKPORT_SUITE" /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; then
         echo "    ✓ $BACKPORT_SUITE already configured"
+    else
+        # Not on Debian itself (Parrot...): Debian's signing key may be missing
+        KEYRING=/usr/share/keyrings/debian-archive-keyring.gpg
+        [ -f "$KEYRING" ] || sudo apt-get install -y debian-archive-keyring >/dev/null 2>&1 || true
+        if [ -f "$KEYRING" ]; then
+            echo "deb [signed-by=$KEYRING] http://deb.debian.org/debian $BACKPORT_SUITE main contrib non-free non-free-firmware" | sudo tee "$BACKPORTS_FILE" > /dev/null
+            sudo apt-get update || warn "apt-get update failed after adding backports."
+            echo "    ✓ $BACKPORT_SUITE added (only used for packages asked from it)"
+        else
+            warn "Debian's signing key isn't available: skipping $BACKPORT_SUITE"
+        fi
     fi
 fi
 
@@ -201,8 +244,7 @@ for pkg in "${HYPRLAND_PKGS[@]}"; do
     echo "    Installing $pkg..."
     if ! sudo apt-get install -y "$pkg"; then
         echo "    Trying backports for $pkg..."
-        sudo apt-get install -y -t trixie-backports "$pkg" 2>/dev/null \
-            || sudo apt-get install -y -t bookworm-backports "$pkg" 2>/dev/null \
+        { [ -n "$CODENAME" ] && sudo apt-get install -y -t "$CODENAME-backports" "$pkg" 2>/dev/null; } \
             || warn "Failed to install $pkg from APT or backports."
     fi
 done
@@ -329,7 +371,7 @@ if ! command -v snmenu &>/dev/null && [ ! -x "$HOME/.local/bin/snmenu" ]; then
 fi
 
 # 6. Wayland Session Registration for GDM & PAM Configuration
-echo "--> Ensuring Hyprland Wayland session is registered with GDM..."
+echo "--> Ensuring Hyprland Wayland session is registered with the login screen..."
 sudo mkdir -p /usr/share/wayland-sessions
 HYPR_EXEC="Hyprland"
 if command -v start-hyprland &>/dev/null || [ -x /usr/bin/start-hyprland ]; then
