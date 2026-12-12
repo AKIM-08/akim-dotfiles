@@ -2017,7 +2017,10 @@ class Settings(Gtk.Window):
 
         def got_report(out):
             rep_btn.set_sensitive(True)
-            rep_status.set_text((out or "Couldn't make the report") + ". Paste it in a message.")
+            if out:
+                rep_status.set_text(out + ". Paste it in a message.")
+            else:
+                rep_status.set_text("Couldn't make the report. In a terminal: python3 ~/.config/hypr/scripts/doctor.py report")
 
         def make_report():
             rep_btn.set_sensitive(False)

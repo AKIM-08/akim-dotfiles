@@ -320,8 +320,10 @@ def report():
     copied = False
     if shutil.which("wl-copy"):
         try:
-            subprocess.run(["wl-copy"], input=text, text=True, timeout=5)
-            copied = True
+            # wl-copy stays in the background to hold the clipboard: it must not keep our output open,
+            # or whoever reads it (Settings, $(...) in the palette) waits for it forever
+            copied = subprocess.run(["wl-copy"], input=text, text=True, timeout=5,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
         except (OSError, subprocess.SubprocessError):
             pass
     print(f"{'Copied, and saved' if copied else 'Saved'} as ~/akim-report.txt ({len(text.splitlines())} lines)")
